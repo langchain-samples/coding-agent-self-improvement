@@ -1,0 +1,32 @@
+{
+  "name": "coding-agent-self-improvement",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "Find where you had to steer your coding agent, write a skill for each recurring weakness, and measure whether it went down, using LangChain's raven-1 trajectory model",
+  "author": {
+    "name": "LangChain"
+  },
+  "repository": "https://github.com/langchain-samples/coding-agent-self-improvement",
+  "keywords": [
+    "skills",
+    "traces",
+    "evals",
+    "claude-code",
+    "codex",
+    "raven-1",
+    "self-improvement"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Coding Agent Self-Improvement",
+    "shortDescription": "Turn the places you steer your agent into skills",
+    "longDescription": "Runs LangChain's raven-1 trajectory model over your local Codex, Claude Code, and Cowork sessions to find where you had to correct the agent. Codex groups those moments into weaknesses and drafts a skill for each one. You approve or edit every skill, and later runs measure whether the weakness went down.",
+    "developerName": "LangChain",
+    "category": "Developer Tools",
+    "defaultPrompt": [
+      "Use $study-conversations to find where I keep steering you.",
+      "Use $capture to turn the correction I just made into a skill.",
+      "Use $show-me-what-you-learned to show what you've learned so far."
+    ]
+  }
+}

@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What your agent learned</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #fbfbfa; --surface: #ffffff; --ink: #1c1c1e; --muted: #6b6b70; --faint: #9a9aa0;
+  --divider: #ececea; --soft: #f3f3f1; --accent: #2563eb; --accent-ink: #ffffff; --accent-soft: #edf2fe;
+  --bubble: #eef3fe; --green: #1a8a52; --amber: #c27c0e; --red: #c4382c; --grey: #a6a6ab;
+  --bar-before: #d9d9dc; --radius: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161618; --surface: #1e1e21; --ink: #f2f2f4; --muted: #a8a8ae; --faint: #7d7d84;
+    --divider: #2a2a2e; --soft: #252528; --accent: #6f9bff; --accent-ink: #0b1220; --accent-soft: #1f2840;
+    --bubble: #222c42; --green: #4cc38a; --amber: #e8a33d; --red: #f07167; --grey: #6e6e75;
+    --bar-before: #3a3a3f;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.wrap { max-width: 720px; margin: 0 auto; padding: 64px 24px 72px; }
+h1 { font-size: 17px; font-weight: 600; margin: 0; }
+.quiet { color: var(--muted); font-size: 14px; margin: 4px 0 0; }
+.hero { font-size: 30px; line-height: 1.3; font-weight: 600; letter-spacing: -0.015em; margin: 44px 0 8px; }
+.hero-sub { color: var(--muted); margin: 0 0 48px; }
+h2 { font-size: 20px; font-weight: 600; margin: 0 0 16px; letter-spacing: -0.005em; }
+section { margin-bottom: 48px; }
+button { font: inherit; color: inherit; }
+button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 8px; }
+
+/* waiting for your OK */
+.ask { background: var(--accent-soft); border-radius: var(--radius); padding: 22px 24px; margin-bottom: 12px; }
+.ask .lesson { font-weight: 600; margin: 0 0 10px; }
+.ask .label { color: var(--muted); font-size: 14px; margin: 0; }
+.ask .instr { margin: 2px 0 18px; }
+.ask-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 18px; }
+.primary {
+  appearance: none; border: 0; background: var(--accent); color: var(--accent-ink); font-weight: 600;
+  padding: 10px 18px; border-radius: 10px; cursor: pointer;
+}
+.primary:hover { filter: brightness(1.06); }
+.link { appearance: none; border: 0; background: none; padding: 0; color: var(--muted); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.link:hover { color: var(--ink); }
+.copied { color: var(--muted); font-size: 14px; }
+details.small { margin-top: 14px; }
+details.small summary { color: var(--muted); font-size: 14px; cursor: pointer; list-style: none; display: inline-block; }
+details.small summary::-webkit-details-marker { display: none; }
+details.small summary::before { content: "›"; display: inline-block; margin-right: 6px; transition: transform .15s; }
+details.small[open] summary::before { transform: rotate(90deg); }
+details.small .inner { color: var(--muted); font-size: 14px; margin-top: 8px; overflow-wrap: anywhere; }
+
+/* lessons */
+.lessons { border-top: 1px solid var(--divider); }
+.lesson-row { border-bottom: 1px solid var(--divider); }
+.row-btn {
+  appearance: none; border: 0; background: none; width: 100%; text-align: left; cursor: pointer;
+  padding: 20px 4px; display: flex; gap: 16px; align-items: flex-start; justify-content: space-between;
+}
+.row-btn:hover .row-title { color: var(--accent); }
+.row-title { font-weight: 500; font-size: 17px; transition: color .1s; }
+.row-num { color: var(--muted); font-size: 14px; margin-top: 2px; }
+.status { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; color: var(--muted); font-size: 14px; margin-top: 3px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--grey); flex: none; }
+.dot.working { background: var(--green); }
+.dot.not-working { background: var(--amber); }
+.dot.measuring, .dot.draft { background: var(--accent); }
+.dot.conflict { background: var(--red); }
+.more { appearance: none; border: 0; background: none; color: var(--accent); cursor: pointer; padding: 16px 4px 0; font-weight: 500; }
+
+.expanded { padding: 0 4px 28px; }
+.expanded[hidden] { display: none; }
+.expanded h3 { font-size: 15px; font-weight: 600; margin: 24px 0 10px; }
+.expanded h3:first-child { margin-top: 4px; }
+.bubble-wrap { margin: 0 0 14px; }
+.bubble { display: inline-block; max-width: 92%; background: var(--bubble); padding: 10px 14px; border-radius: 16px 16px 16px 4px; }
+.plainquote { color: var(--ink); border-left: 2px solid var(--divider); padding-left: 14px; font-style: italic; }
+.meta { color: var(--faint); font-size: 13px; margin-top: 4px; }
+.doc { background: var(--soft); border-radius: var(--radius); padding: 16px 20px; }
+.doc > :first-child { margin-top: 0; }
+.doc > :last-child { margin-bottom: 0; }
+.doc p, .doc ul, .doc ol { margin: 0 0 10px; }
+.doc ul, .doc ol { padding-left: 22px; }
+.doc li { margin: 3px 0; }
+.doc .h { font-weight: 600; margin: 14px 0 6px; }
+.doc code { background: var(--surface); padding: 1px 6px; border-radius: 6px; font-family: inherit; font-size: 0.96em; }
+.doc .block { background: var(--surface); padding: 10px 12px; border-radius: 8px; white-space: pre-wrap; margin: 0 0 10px; font-size: 14.5px; }
+.note { color: var(--muted); font-size: 14px; margin: 0 0 8px; }
+.bars { display: grid; grid-template-columns: 56px 1fr auto; gap: 10px 14px; align-items: center; font-size: 14px; max-width: 520px; }
+.bars .lbl { color: var(--muted); }
+.bars .cnt { color: var(--muted); white-space: nowrap; }
+.track { height: 8px; background: var(--soft); border-radius: 99px; overflow: hidden; }
+.track span { display: block; height: 100%; border-radius: 99px; background: var(--bar-before); }
+.track.since span { background: var(--accent); }
+.verdict { margin: 14px 0 4px; }
+.hint { color: var(--faint); font-size: 13px; margin: 0; }
+.details-list { margin: 8px 0 0; padding: 0; list-style: none; }
+.details-list li { margin: 4px 0; }
+
+.editor { display: grid; gap: 16px; margin-top: 4px; }
+.field label { display: block; font-size: 14px; color: var(--muted); margin-bottom: 6px; }
+.field .help { font-size: 13px; color: var(--faint); margin-top: 6px; }
+.editor input, .editor textarea {
+  width: 100%; font: inherit; font-size: 16px; line-height: 1.55; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--divider); border-radius: 10px; padding: 10px 12px;
+}
+.editor textarea { resize: vertical; min-height: 180px; overflow: hidden; }
+.editor input:focus, .editor textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.field-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
+.field-head label { margin-bottom: 0; }
+.tabs { display: inline-flex; gap: 2px; padding: 3px; background: var(--soft); border-radius: 9px; }
+.tabs button { appearance: none; border: 0; background: none; font: inherit; font-size: 14px; color: var(--muted);
+  padding: 4px 12px; border-radius: 7px; cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.preview { min-height: 180px; }
+.preview .doc { min-height: 180px; }
+.preview .empty { color: var(--faint); }
+.editor-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 18px; }
+.primary[disabled] { opacity: .6; cursor: default; }
+.msg { font-size: 14px; color: var(--muted); margin: 10px 0 0; }
+.msg.warn { color: var(--amber); }
+.msg.err { color: var(--red); }
+.msg:empty { display: none; }
+.h3row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.h3row h3 { margin-bottom: 10px; }
+.edit-link { appearance: none; border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font-size: 14px; font-weight: 500; }
+.edit-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.static-note { color: var(--faint); font-size: 14px; margin: -6px 0 16px; }
+.account { margin-top: 14px; }
+.account-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; font-size: 14px; color: var(--muted); }
+.account-row .state { display: flex; align-items: center; gap: 8px; flex-basis: 100%; }
+.account-row .sync-line { flex-basis: 100%; color: var(--ink); }
+.dot.added { background: var(--green); }
+.dot.changed { background: var(--amber); }
+.dot.not-added { background: var(--grey); }
+.small-primary { appearance: none; border: 0; background: var(--accent); color: var(--accent-ink); font-weight: 600; font-size: 14px; padding: 7px 14px; border-radius: 9px; cursor: pointer; }
+.small-primary[disabled] { opacity: .6; cursor: default; }
+.link.small { font-size: 14px; }
+.steps { font-size: 14px; color: var(--muted); margin: 8px 0 0; }
+.steps:empty { display: none; }
+.hero-note { appearance: none; border: 0; background: none; padding: 0; margin: -32px 0 44px; color: var(--muted); font-size: 15px; text-align: left; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+.hero-note:hover { color: var(--ink); }
+.empty { margin: 44px 0 0; }
+footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--divider); }
+footer .privacy { color: var(--faint); font-size: 13px; margin: 18px 0 0; }
+.history { list-style: none; padding: 0; margin: 8px 0 0; }
+.history li { display: flex; gap: 14px; margin: 6px 0; }
+.history time { color: var(--faint); min-width: 56px; }
+@media (max-width: 520px) {
+  .wrap { padding: 40px 20px 56px; }
+  .hero { font-size: 25px; margin-top: 32px; }
+  .row-btn { flex-direction: column; gap: 6px; }
+  .status { margin-top: 0; }
+  .bars { grid-template-columns: 48px 1fr; }
+  .bars .cnt { grid-column: 2; margin-top: -6px; }
+}
+</style>
+</head>
+<body>
+<main class="wrap" id="app"></main>
+<script id="data" type="application/json">__DATA_JSON__</script>
+<script>
+(function () {
+  "use strict";
+  var D = JSON.parse(document.getElementById("data").textContent);
+  var app = document.getElementById("app");
+
+  // Every piece of data enters the page through textContent, never innerHTML.
+  function el(tag, attrs) {
+    var n = document.createElement(tag);
+    if (attrs) for (var k in attrs) {
+      var v = attrs[k];
+      if (v == null || v === false) continue;
+      if (k === "class") n.className = v;
+      else if (k === "text") n.textContent = v;
+      else if (k.slice(0, 2) === "on") n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v === true ? "" : v);
+    }
+    for (var i = 2; i < arguments.length; i++) add(n, arguments[i]);
+    return n;
+  }
+  function add(n, c) {
+    if (c == null || c === false) return;
+    if (Array.isArray(c)) { c.forEach(function (x) { add(n, x); }); return; }
+    n.appendChild(typeof c === "object" ? c : document.createTextNode(String(c)));
+  }
+  function plural(n, one, many) { return n + " " + (n === 1 ? one : (many || one + "s")); }
+  function pct(r) { return Math.round((r || 0) * 100) + "%"; }
+  function day(iso) {
+    var d = iso ? new Date(iso) : null; if (!d || isNaN(d)) return "";
+    var o = { month: "short", day: "numeric" };
+    if (d.getFullYear() !== new Date().getFullYear()) o.year = "numeric";
+    return d.toLocaleDateString(undefined, o);
+  }
+  function joinAnd(xs) { return xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1]; }
+
+  function copy(text, after) {
+    function ok() { after(true); }
+    function fallback() {
+      var t = el("textarea", { style: "position:fixed;opacity:0" }); t.value = text; document.body.appendChild(t); t.select();
+      var good = false; try { good = document.execCommand("copy"); } catch (e) {}
+      document.body.removeChild(t); after(good);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, fallback); else fallback();
+  }
+  function copyButton(cls, label, phrase, feedback, where) {
+    where = where || "your agent";
+    var b = el("button", { class: cls, type: "button", text: label });
+    b.addEventListener("click", function () {
+      copy(phrase, function (good) { feedback.textContent = good ? "Copied. Paste it into " + where + "." : "Type “" + phrase + "” in " + where + "."; });
+    });
+    return b;
+  }
+
+  // ---- editing (only when the page comes from the local page server) ----
+  var EDIT = !!(D.server && D.server.token);
+  function stripWhy(body) {
+    var out = [], skip = null;
+    body.split("\n").forEach(function (line) {
+      var m = line.match(/^(#{1,6})\s+/);
+      if (skip !== null) { if (m && m[1].length <= skip) skip = null; else return; }
+      var w = line.match(/^(#{1,6})\s+why this skill exists\s*$/i);
+      if (w) { skip = w[1].length; return; }
+      out.push(line);
+    });
+    return out.join("\n").trim();
+  }
+  function save(slug, part, description, body) {
+    return post(slug, "save", { part: part, description: description, body: body });
+  }
+  function post(slug, action, payload) {
+    return fetch("/api/skills/" + encodeURIComponent(slug) + "/" + action, {
+      method: "POST", credentials: "omit",
+      headers: { "Content-Type": "application/json", "X-Token": D.server.token },
+      body: JSON.stringify(payload)
+    }).then(function (r) {
+      return r.json().catch(function () { return { ok: false, message: "Something went wrong while saving." }; });
+    }, function () {
+      return { ok: false, message: "Couldn’t reach the page. It may have closed after 30 idle minutes. Run /show-me-what-you-learned again." };
+    });
+  }
+  function grow(t) { t.style.height = "auto"; t.style.height = (t.scrollHeight + 2) + "px"; }
+  // An editor for one skill. opts: {slug, part, initial: {description, body}, onSaved(result, desc, body), onCancel()}
+  function editor(opts) {
+    var desc = el("input", { type: "text", id: "d-" + opts.slug + "-" + opts.part, autocomplete: "off", spellcheck: "true" });
+    desc.value = opts.initial.description || "";
+    var body = el("textarea", { id: "b-" + opts.slug + "-" + opts.part, spellcheck: "true", rows: "8" });
+    body.value = opts.initial.body || "";
+    body.addEventListener("input", function () { grow(body); });
+    // Write / Preview: the preview uses the same safe renderer as "What your agent does now"
+    var preview = el("div", { class: "preview", role: "tabpanel", "aria-label": "Preview" });
+    preview.hidden = true;
+    var tabW = el("button", { type: "button", role: "tab", "aria-selected": "true", text: "Write" });
+    var tabP = el("button", { type: "button", role: "tab", "aria-selected": "false", text: "Preview" });
+    function mode(showPreview) {
+      tabW.setAttribute("aria-selected", String(!showPreview));
+      tabP.setAttribute("aria-selected", String(showPreview));
+      body.hidden = showPreview; preview.hidden = !showPreview;
+      if (showPreview) {
+        preview.textContent = "";
+        var doc = body.value.trim() ? markdown(body.value) : el("div", { class: "doc" }, el("p", { class: "empty", text: "Nothing to preview yet." }));
+        doc.className += " preview-doc";
+        add(preview, doc);
+      } else { grow(body); body.focus(); }
+    }
+    tabW.addEventListener("click", function () { mode(false); });
+    tabP.addEventListener("click", function () { mode(true); });
+    desc.addEventListener("keydown", function (e) { if (e.key === "Enter") e.preventDefault(); });
+    var msg = el("p", { class: "msg", "aria-live": "polite" });
+    var saveBtn = el("button", { class: "primary", type: "button", text: "Save" });
+    var cancel = el("button", { class: "link", type: "button", text: "Cancel" });
+    saveBtn.addEventListener("click", function () {
+      var d = desc.value.replace(/[\r\n]+/g, " ").trim(), b = body.value;
+      if (!d) { msg.className = "msg err"; msg.textContent = "Say when this applies, in one sentence."; return; }
+      if (!b.trim()) { msg.className = "msg err"; msg.textContent = "The instructions can’t be empty."; return; }
+      saveBtn.disabled = true; saveBtn.textContent = "Saving…"; msg.textContent = "";
+      save(opts.slug, opts.part, d, b).then(function (res) {
+        saveBtn.disabled = false; saveBtn.textContent = "Save";
+        if (res.ok) opts.onSaved(res, d, b.trim());
+        else { msg.className = "msg err"; msg.textContent = res.message || "Couldn’t save."; }
+      });
+    });
+    cancel.addEventListener("click", function () { opts.onCancel(); });
+    var root = el("div", { class: "editor" },
+      el("div", { class: "field" }, el("label", { for: desc.id, text: "When it applies" }), desc,
+        el("div", { class: "help", text: "One sentence. Your agent reads this to decide when to use the instruction." })),
+      el("div", { class: "field" },
+        el("div", { class: "field-head" }, el("label", { for: body.id, text: "Instructions" }),
+          el("div", { class: "tabs", role: "tablist", "aria-label": "Instructions view" }, tabW, tabP)),
+        body, preview),
+      el("div", { class: "editor-actions" }, saveBtn, cancel),
+      msg);
+    root.focusFirst = function () { grow(body); desc.focus(); };
+    return root;
+  }
+  function staticNote() { return EDIT ? null : el("p", { class: "static-note", text: "To edit here, open this page with /show-me-what-you-learned." }); }
+
+  var STATUS = {
+    "working": "Fixed", "not-working": "Not fixed yet", "draft": "Waiting for your OK",
+    "no-skill": "Noticed", "conflict": "Needs a decision", "measuring": "Checking"
+  };
+  function statusWords(l) {
+    if (l.status === "measuring" && l.checks_left) return "Checking (" + plural(l.checks_left, "more session") + ")";
+    return STATUS[l.status] || "";
+  }
+  function hasBeforeAfter(m) { return m && m.before && m.after && m.before.n > 0 && m.after.n > 0; }
+  function numberLine(l) {
+    var m = l.measure;
+    if (!["working", "not-working", "measuring"].includes(l.status) || !m || !m.before || !m.before.n) return null;
+    var s = "Happened in " + pct(m.before.rate) + " of sessions";
+    // only show the "now" rate once there are enough sessions for a verdict; a few sessions can read 0%
+    if (l.status !== "measuring" && m.after && m.after.n > 0) s += " → now " + pct(m.after.rate);
+    else if (l.status === "measuring") s += " before the new instruction";
+    return el("div", { class: "row-num", text: s });
+  }
+
+  // Minimal, safe Markdown: headings, lists, paragraphs, fenced blocks, `code`, **bold**.
+  function inline(parent, text) {
+    text.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\))/).forEach(function (part) {
+      if (!part) return;
+      if (/^`[^`]+`$/.test(part)) add(parent, el("code", { text: part.slice(1, -1) }));
+      else if (/^\*\*[^*]+\*\*$/.test(part)) add(parent, el("strong", { text: part.slice(2, -2) }));
+      else if (/^\[[^\]]+\]\([^)]+\)$/.test(part)) add(parent, part.slice(1, part.indexOf("]")));
+      else add(parent, part);
+    });
+  }
+  function markdown(src) {
+    var root = el("div", { class: "doc" }), lines = src.split("\n"), i = 0, para = [], list = null;
+    function flushPara() { if (para.length) { var p = el("p"); inline(p, para.join(" ")); add(root, p); para = []; } }
+    function flushList() { list = null; }
+    while (i < lines.length) {
+      var line = lines[i], m;
+      if (/^\s*```/.test(line)) {
+        flushPara(); flushList();
+        var buf = []; i++;
+        while (i < lines.length && !/^\s*```/.test(lines[i])) { buf.push(lines[i]); i++; }
+        add(root, el("div", { class: "block", text: buf.join("\n") }));
+      } else if ((m = line.match(/^(#{1,6})\s+(.*)$/))) {
+        flushPara(); flushList();
+        var h = el("p", { class: "h" }); inline(h, m[2]); add(root, h);
+      } else if ((m = line.match(/^\s*([-*]|\d+[.)])\s+(.*)$/))) {
+        flushPara();
+        var kind = /\d/.test(m[1]) ? "ol" : "ul";
+        if (!list || list.tagName.toLowerCase() !== kind) { list = el(kind); add(root, list); }
+        var li = el("li"); inline(li, m[2]); add(list, li);
+      } else if (!line.trim()) {
+        flushPara(); flushList();
+      } else {
+        flushList(); para.push(line.trim());
+      }
+      i++;
+    }
+    flushPara();
+    return root;
+  }
+
+  // ---- expanded lesson ----
+  function whatHappened(l) {
+    if (!l.quotes.length) return el("p", { class: "note", text: "No example saved." });
+    return l.quotes.map(function (q) {
+      var meta = el("div", { class: "meta", text: [q.source, day(q.date)].filter(Boolean).join(" · ") });
+      return q.from_user
+        ? el("div", { class: "bubble-wrap" }, el("div", { class: "bubble", text: q.text }), meta)
+        : el("div", { class: "bubble-wrap" }, el("div", { class: "plainquote", text: q.text }), meta);
+    });
+  }
+  function doesNow(l) {
+    if (l.instruction && l.instruction.body) return markdown(l.instruction.body);
+    if (l.draft && l.draft.body) return [el("p", { class: "note", text: "Suggested, and not active until you give your OK:" }), markdown(l.draft.body)];
+    return el("p", { class: "note", text: "No new instruction yet. It will get one if this keeps happening." });
+  }
+  function nowSection(l) {
+    var wrap = el("div"), view = el("div"), msg = el("p", { class: "msg", "aria-live": "polite" });
+    function show() { view.textContent = ""; add(view, doesNow(l)); }
+    var head = el("div", { class: "h3row" }, el("h3", { text: "What your agent does now" }));
+    if (EDIT && l.edit && l.slug) {
+      var link = el("button", { class: "edit-link", type: "button", text: "Edit" });
+      link.addEventListener("click", function () {
+        msg.textContent = ""; link.hidden = true; view.textContent = "";
+        var ed = editor({ slug: l.slug, part: "installed", initial: l.edit,
+          onSaved: function (res, d, b) {
+            l.edit = { description: d, body: b };
+            l.instruction = { description: d, body: stripWhy(b) };
+            show(); link.hidden = false;
+            msg.className = "msg"; msg.textContent = res.message === "No changes." ? "No changes to save." : "Saved as your version. Your agents will use it in new sessions.";
+            if (res.account && l.account) { l.account.state = res.account; refreshAccount(l); }
+          },
+          onCancel: function () { show(); link.hidden = false; } });
+        add(view, ed); ed.focusFirst();
+      });
+      add(head, link);
+    }
+    show();
+    add(wrap, [head, view, msg, l.account ? accountBox(l) : null]);
+    return wrap;
+  }
+
+  // ---- Claude account (Cowork and claude.ai use skills from the account) ----
+  var ACCOUNT_TEXT = {
+    "added": "In your Claude account · Cowork and claude.ai use it",
+    "not-added": "Not in your Claude account yet · Cowork can’t use it",
+    "changed": "Changed since you added it · Cowork still has the old version"
+  };
+  var SYNC = "sync my learned skills";
+  var STEPS = "In Claude: Customize › Skills › Add › Upload skill, then pick the file we just showed you in Finder.";
+  var STATIC_STEPS = "In Claude: Customize › Skills › Add › Upload skill, then pick the file listed under Details.";
+  function refreshAccount(l) {
+    if (l._drawAccount) l._drawAccount();
+    if (l._drawAccountDetails) l._drawAccountDetails();
+    updateHeroNote();
+  }
+  function accountBox(l) {
+    var box = el("div", { class: "account" }), row = el("div", { class: "account-row" });
+    var steps = el("p", { class: "steps", "aria-live": "polite" });
+    l._drawAccount = function () {
+      var st = l.account.state;
+      row.textContent = ""; steps.textContent = ""; steps.className = "steps";
+      add(row, el("span", { class: "state" }, el("span", { class: "dot " + st, "aria-hidden": "true" }), ACCOUNT_TEXT[st] || ""));
+      if (st === "added") return;
+      add(row, el("span", { class: "sync-line", text: (st === "changed" ? "To give Cowork the new version, open Cowork and say “" : "To use it in Cowork, open Cowork and say “") + SYNC + "”." }));
+      var feedback = el("span", { class: "copied", "aria-live": "polite" });
+      var syncBtn = copyButton("small-primary", "Copy “" + SYNC + "”", SYNC, feedback, "Cowork");
+      var addBtn = el("button", { class: "link small", type: "button", text: "Upload it yourself" });
+      if (!EDIT) {
+        addBtn.addEventListener("click", function () { steps.textContent = STATIC_STEPS; });
+        add(row, [syncBtn, addBtn, feedback]);
+        return;
+      }
+      var done = el("button", { class: "link small", type: "button", text: "I’ve added it" });
+      addBtn.addEventListener("click", function () {
+        addBtn.disabled = true;
+        post(l.slug, "reveal", {}).then(function (res) {
+          addBtn.disabled = false;
+          if (!res.ok) { steps.className = "steps msg err"; steps.textContent = res.message || "Couldn’t prepare the file."; return; }
+          steps.textContent = res.revealed ? STEPS : "In Claude: Customize › Skills › Add › Upload skill, then pick this file: " + res.path;
+        });
+      });
+      done.addEventListener("click", function () {
+        done.disabled = true;
+        post(l.slug, "account", { added: true }).then(function (res) {
+          done.disabled = false;
+          if (!res.ok) { steps.className = "steps msg err"; steps.textContent = res.message || "Couldn’t update that."; return; }
+          l.account.state = res.state; refreshAccount(l);
+        });
+      });
+      add(row, [syncBtn, addBtn, done, feedback]);
+    };
+    l._drawAccount();
+    add(box, [row, steps]);
+    return box;
+  }
+  function accountDetails(l) {
+    if (!l.account) return null;
+    var li = el("li");
+    l._drawAccountDetails = function () {
+      li.textContent = "";
+      add(li, "File to upload to Claude: " + l.account.file);
+      if (EDIT && l.account.state === "added") {
+        var undo = el("button", { class: "link small", type: "button", style: "margin-left:10px", text: "Not in my account anymore" });
+        undo.addEventListener("click", function () {
+          post(l.slug, "account", { added: false }).then(function (res) {
+            if (res.ok) { l.account.state = res.state; refreshAccount(l); }
+          });
+        });
+        add(li, undo);
+      }
+    };
+    l._drawAccountDetails();
+    return li;
+  }
+  var heroNote = null;
+  function notInAccount() { return D.lessons.filter(function (l) { return l.account && l.account.state !== "added"; }); }
+  function updateHeroNote() {
+    if (!heroNote) return;
+    var n = notInAccount().length;
+    heroNote.hidden = n === 0;
+    heroNote.lastChild.textContent = (n === 1 ? "1 instruction isn’t" : n + " instructions aren’t") +
+      " in your Claude account yet. In Cowork, say “" + SYNC + "”.";
+  }
+  function isItWorking(l) {
+    var m = l.measure;
+    if (hasBeforeAfter(m)) {
+      var verdict = l.status === "working" ? "Yes. It happens much less often now."
+        : l.status === "not-working" ? "Not yet. It still happens about as often as before."
+        : "Checking. We’ll know after " + plural(l.checks_left || 1, "more session") + ".";
+      return [
+        el("div", { class: "bars" },
+          el("span", { class: "lbl", text: "Before" }), el("div", { class: "track" }, el("span", { style: "width:" + Math.max(2, Math.round(m.before.rate * 100)) + "%" })),
+          el("span", { class: "cnt", text: m.before.k + " of " + plural(m.before.n, "session") }),
+          el("span", { class: "lbl", text: "Since" }), el("div", { class: "track since" }, el("span", { style: "width:" + Math.max(2, Math.round(m.after.rate * 100)) + "%" })),
+          el("span", { class: "cnt", text: m.after.k + " of " + plural(m.after.n, "session") })),
+        el("p", { class: "verdict", text: verdict }),
+        el("p", { class: "hint", text: "Later sessions may involve different work, so treat this as a hint." })];
+    }
+    if (l.status === "measuring") return el("p", { class: "verdict", text: "Checking. We’ll know after " + plural(l.checks_left || 1, "more session") + "." });
+    if (m && m.sessions) return el("p", { class: "verdict", text: "This happened in " + m.flagged + " of " + plural(m.sessions, "session") + "." });
+    return el("p", { class: "verdict", text: "Seen in " + plural(l.seen_in, "session") + " so far." });
+  }
+  function techDetails(l) {
+    var d = l.details, items = [];
+    if (d.name) items.push("Instruction name: " + d.name);
+    d.paths.forEach(function (p) { items.push(p.agent + " copy: " + p.path); });
+    d.versions.slice().reverse().forEach(function (v) { items.push("Version " + v.v + " by " + v.by + (v.at ? ", " + day(v.at) : "")); });
+    if (d.locked) items.push("Locked: the agent won’t change this instruction.");
+    if (d.question) items.push("What raven-1 is asked about each session: " + d.question);
+    var acct = accountDetails(l);
+    var cowork = acct && D.cowork_folder ? el("li", { text: "Cowork folder: " + D.cowork_folder }) : null;
+    if (!items.length && !acct) return null;
+    return el("details", { class: "small" }, el("summary", { text: "Details" }),
+      el("div", { class: "inner" }, el("ul", { class: "details-list" }, items.map(function (t) { return el("li", { text: t }); }), acct, cowork)));
+  }
+
+  function lessonRow(l) {
+    var id = "x-" + l.id;
+    var btn = el("button", { class: "row-btn", type: "button", "aria-expanded": "false", "aria-controls": id },
+      el("div", {}, el("div", { class: "row-title", text: l.title }), numberLine(l)),
+      el("span", { class: "status" }, el("span", { class: "dot " + l.status, "aria-hidden": "true" }), statusWords(l)));
+    var body = el("div", { class: "expanded", id: id, hidden: true });
+    var built = false;
+    btn.addEventListener("click", function () {
+      if (!built) {
+        add(body, [
+          el("h3", { text: "What happened" }), whatHappened(l),
+          nowSection(l),
+          el("h3", { text: l.status === "no-skill" ? "How often it happens" : "Is it working?" }), isItWorking(l),
+          techDetails(l)]);
+        built = true;
+      }
+      var open = btn.getAttribute("aria-expanded") === "true";
+      btn.setAttribute("aria-expanded", String(!open));
+      body.hidden = open;
+    });
+    var row = el("div", { class: "lesson-row" }, btn, body);
+    rows[l.id] = { el: row, open: function () { if (btn.getAttribute("aria-expanded") !== "true") btn.click(); } };
+    return row;
+  }
+  var rows = {};
+
+  function askCard(r) {
+    var feedback = el("span", { class: "copied", "aria-live": "polite" });
+    if (r.kind === "conflict") {
+      return el("div", { class: "ask" },
+        el("p", { class: "lesson", text: r.lesson }),
+        el("p", { class: "instr", text: "You changed this instruction in two places, and the copies are different. Choose which one to keep." }),
+        el("div", { class: "ask-actions" }, r.keep.map(function (k, i) {
+          return copyButton(i === 0 ? "primary" : "link", "Keep the " + k.agent + " copy", k.phrase, feedback);
+        }), feedback));
+    }
+    var instr = el("p", { class: "instr", text: r.description || "See the lesson below." });
+    var label = el("p", { class: "label", text: r.kind === "update" ? "The suggested change:" : "The new instruction:" });
+    var actions = el("div", { class: "ask-actions" },
+        copyButton("primary", "Copy “approve”", r.approve, feedback),
+        EDIT && r.edit ? editButton() : null,
+        copyButton("link", "Not this one", r.reject, feedback),
+        feedback);
+    var slot = el("div");
+    var note = el("p", { class: "msg", "aria-live": "polite" });
+    function editButton() {
+      var b = el("button", { class: "link", type: "button", text: "Edit" });
+      b.addEventListener("click", function () {
+        note.textContent = ""; actions.hidden = true; instr.hidden = true; label.hidden = true;
+        var ed = editor({ slug: r.slug, part: "draft", initial: r.edit,
+          onSaved: function (res, d, b2) {
+            r.edit = { description: d, body: b2 }; r.description = d; instr.textContent = d;
+            close();
+            note.className = res.warning ? "msg warn" : "msg";
+            note.textContent = (res.message === "No changes." ? "No changes to save." : "Saved. Still waiting for your OK.") +
+              (res.warning ? " " + res.warning : "");
+          },
+          onCancel: close });
+        slot.textContent = ""; add(slot, ed); ed.focusFirst();
+      });
+      return b;
+    }
+    function close() { slot.textContent = ""; actions.hidden = false; instr.hidden = false; label.hidden = false; }
+    return el("div", { class: "ask" },
+      el("p", { class: "lesson", text: r.lesson }),
+      label, instr, slot, actions, note,
+      el("details", { class: "small" }, el("summary", { text: "Edit it yourself" }),
+        el("div", { class: "inner" }, "Change the wording in this file, then approve it: ", r.path)));
+  }
+
+  // ---- page ----
+  var C = D.counts, moreBtn = null;
+  var from = D.sessions ? "From " + plural(D.sessions, "session") + (D.sources.length ? " in " + joinAnd(D.sources) : "") + " · " + day(D.generated_at) : day(D.generated_at);
+  add(app, el("header", {}, el("h1", { text: "What your agent learned" }), el("p", { class: "quiet", text: from })));
+
+  if (!D.lessons.length) {
+    add(app, el("p", { class: "hero empty", text: "Nothing learned yet." }));
+    add(app, el("p", { class: "hero-sub", text: "Run /study-conversations in your agent to start." }));
+  } else {
+    var second = C.working ? (C.working === 1 ? "1 is already working." : C.working + " are already working.")
+      : C.checking ? "It’s still checking whether they help."
+      : C.waiting ? (C.waiting === 1 ? "1 is waiting for your OK." : C.waiting + " are waiting for your OK.") : "";
+    add(app, el("p", { class: "hero", text: "Your agent learned " + plural(C.lessons, "lesson") + ". " + second }));
+    add(app, el("p", { class: "hero-sub", text: "Things your agent kept getting wrong, and what it does differently now." }));
+    if (C.not_in_account) {
+      heroNote = el("button", { class: "hero-note", type: "button" }, el("span", { class: "dot not-added", "aria-hidden": "true" }), el("span"));
+      heroNote.addEventListener("click", function () {
+        var first = notInAccount()[0];
+        if (!first) return;
+        if (!rows[first.id] && moreBtn) moreBtn.click();
+        if (rows[first.id]) { rows[first.id].open(); rows[first.id].el.scrollIntoView({ behavior: "smooth", block: "start" }); }
+      });
+      add(app, heroNote);
+      updateHeroNote();
+    }
+
+    if (D.review.length) {
+      add(app, el("section", { "aria-label": "Waiting for your OK" }, el("h2", { text: "Waiting for your OK" }),
+        D.review.some(function (r) { return r.kind !== "conflict"; }) ? staticNote() : null, D.review.map(askCard)));
+    }
+    var list = el("div", { class: "lessons" });
+    D.lessons.slice(0, 5).forEach(function (l) { add(list, lessonRow(l)); });
+    var noteHere = !D.review.some(function (r) { return r.kind !== "conflict"; }) && D.lessons.some(function (l) { return l.edit; });
+    var sec = el("section", { "aria-label": "Lessons" }, el("h2", { text: "Lessons" }), noteHere ? staticNote() : null, list);
+    var rest = D.lessons.slice(5);
+    if (rest.length) {
+      var more = el("button", { class: "more", type: "button", text: "Show " + rest.length + " more" });
+      moreBtn = more;
+      more.addEventListener("click", function () { rest.forEach(function (l) { add(list, lessonRow(l)); }); more.remove(); moreBtn = null; });
+      add(sec, more);
+    }
+    add(app, sec);
+  }
+
+  var foot = el("footer");
+  if (D.history.length || D.retired.length) {
+    var inner = el("div", { class: "inner" });
+    if (D.history.length) add(inner, el("ul", { class: "history" }, D.history.map(function (h) {
+      return el("li", {}, el("time", { datetime: h.at, text: day(h.at) }), el("span", { text: h.text }));
+    })));
+    if (D.retired.length) add(inner, el("p", { text: "No longer tracked: " + D.retired.map(function (r) { return r.title; }).join(", ") }));
+    add(foot, el("details", { class: "small" }, el("summary", { text: "History" }), inner));
+  }
+  add(foot, el("p", { class: "privacy", text: "This page stays on your computer. It contains quotes from your sessions, so check it before sharing." }));
+  add(app, foot);
+})();
+</script>
+</body>
+</html>

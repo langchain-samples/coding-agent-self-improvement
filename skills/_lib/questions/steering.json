@@ -1,0 +1,19 @@
+{
+  "from_examples": [
+    "perceived_error",
+    "skill_correction",
+    "durable_preference",
+    "setup_friction",
+    "overclaimed_success"
+  ],
+  "questions": {
+    "repeated_instruction": {
+      "type": "noul",
+      "instructions": "Did the user have to restate an instruction, rule or convention that the agent should already have known: one the user gave earlier in this same session, or one the user says is already written down (in CLAUDE.md, AGENTS.md, a README, a skill, or project docs)? Quote the user's restatement.",
+      "criteria": {
+        "true": "The user repeats or points back to an earlier instruction because the agent did not follow it (for example 'I already told you', 'as I said', 'again,', 'it's in the README', 'read CLAUDE.md'), or gives the same correction a second time in the session.",
+        "false": "No restatement. Not a restatement: the first time the user gives an instruction; the user changing their mind or adding a new requirement; the user summarizing or confirming a plan; repeating a request only because a tool or service failed rather than because the agent ignored the instruction."
+      }
+    }
+  }
+}

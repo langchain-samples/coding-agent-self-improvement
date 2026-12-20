@@ -1,0 +1,185 @@
+# Coding agent self-improvement
+
+This plugin finds where you had to steer your coding agent and writes a skill for each recurring weakness. Later runs measure whether the weakness went down. It uses LangChain's [raven-1](https://openrouter.ai/langchain/raven-1) trajectory model to read your local Claude Code, Codex, and Cowork sessions.
+
+It's a plugin for Claude Code and Codex: a set of skills plus Python scripts that use only the standard library. Nothing is installed until you approve it, and you can edit every skill it writes by hand.
+
+## How it works
+
+1. **Detect.** raven-1 answers a fixed set of questions about each session: did the user correct the agent? did the agent claim success without testing? did it trial-and-error the build command? Each answer comes with quotes and the transcript line they came from
+2. **Group.** Your agent reads only those quotes, never the raw transcripts. It files each moment under an existing weakness or opens a new one, such as "Claims tests pass without running them"
+3. **Draft.** For a weakness seen in at least two sessions, the agent drafts a skill. It also writes one raven-1 question that tests for that exact weakness
+4. **Approve.** Drafts are staged. You read the diff, edit it if you like, and approve or reject it
+5. **Measure.** Every later run asks each weakness's question about new sessions. It compares how often the weakness shows up before and after the skill was installed, and checks whether the skill loaded at all
+
+raven-1 only answers fixed questions and returns evidence. It writes no text. Grouping and skill writing happen in your own agent (Claude Code or Codex), which is why the plugin runs as skills inside it.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/study-conversations` | First pass over your local history: detect, group, draft skills, ask you to approve them |
+| `/update-skills` | The same loop, run periodically. Only uploads sessions that are new or changed, re-measures each installed skill, and drafts updates where a skill isn't working |
+| `/capture` | Run it right after you correct the agent. Studies the current session turn by turn, finds the moment you steered it, and drafts a new skill or an update to an existing one |
+| `/show-me-what-you-learned` | Opens a local page with the top weaknesses, the evidence for each, the skill written for it, and whether it's working |
+| `review-learned-skills` | Not a command. Say "approve learned-run-tests-first", "reject that draft", "change the skill to also cover lint", or "use it in Cowork" and your agent handles it |
+| `sync-learned-skills` | Not a command. In Cowork, say "sync my learned skills" and it saves your approved skills to your Claude account |
+
+In Codex, invoke them as `$study-conversations`, `$capture`, and so on. In Claude Code they may appear namespaced as `/coding-agent-self-improvement:capture`.
+
+Under the hood the skills call one script, `skills/_lib/si.py`. The commands you're most likely to run yourself:
+
+| Script command | What it does |
+|---|---|
+| `si.py add-to-claude <slug>` | Writes the upload-ready file for a learned skill and shows it in Finder |
+| `si.py added <slug>` | Marks a skill as in your Claude account (only needed if the plugin didn't notice the upload) |
+| `si.py not-added <slug>` | Undoes that and puts the local Claude Code copy back |
+| `si.py skills` | Lists learned skills, their versions, and whether your Claude account has the latest one |
+
+## Install
+
+### Claude Code
+
+```
+/plugin marketplace add langchain-samples/coding-agent-self-improvement
+/plugin install coding-agent-self-improvement@coding-agent-self-improvement
+```
+
+### Codex
+
+Run both commands in your terminal, outside the Codex chat:
+
+```bash
+codex plugin marketplace add langchain-samples/coding-agent-self-improvement
+codex plugin add coding-agent-self-improvement@coding-agent-self-improvement
+```
+
+After you set the OpenRouter key below, start a new Codex session from that same terminal.
+
+## Set up
+
+You need Python 3.8+ (no packages) and an [OpenRouter](https://openrouter.ai/settings/keys) key. Set the key **in your own terminal, outside the agent**:
+
+```bash
+export OPENROUTER_API_KEY=...
+```
+
+Never paste the key into an agent chat. The chat is recorded in the transcripts this plugin uploads.
+
+Then run `/study-conversations`. Your agent does a dry run first and tells you how many sessions it found and how much it would upload, and asks before sending anything.
+
+## Editing skills by hand
+
+Every skill this plugin writes is a normal `SKILL.md` you can edit.
+
+- **Drafts** are staged in `~/.coding-agent-self-improvement/skills/<slug>/draft/`. Edit them before you approve. The version history records the result as "agent + your edits"
+- **Installed skills** are at `~/.claude/skills/learned-<slug>/` and `~/.codex/skills/learned-<slug>/`. Edit either one at any time. On its next run the plugin records your edit as a new version by "you" and copies it to the other agent. It never overwrites a hand edit
+- **Conflicts:** if you edit the Claude Code and Codex copies differently, nothing is copied until you pick one (`resolve <slug> --keep claude-code`)
+- **Stale drafts:** a draft made before your edit can't be approved. The agent re-drafts from your version instead
+- **Lock** a skill to stop the agent from drafting changes to it. **Delete** its folder in both places and the plugin marks it removed
+- **Skills in your Claude account** (see Cowork below) have no Claude Code copy. Edit them on the page or in the Codex copy, then sync again ("sync my learned skills" in Cowork)
+
+Every installed skill has a `learned-` prefix, so it's easy to find and remove.
+
+## Where your data lives
+
+Everything the plugin learns lives in `~/.coding-agent-self-improvement/` (override with `SELF_IMPROVE_HOME`): raven-1 answers, weaknesses, drafts, skill versions, the activity log, and the HTML page. These files contain quotes from your sessions. Keep them out of git and don't share them unchecked.
+
+## Privacy
+
+- Each run **uploads transcripts** (prompts, file contents, tool output) to OpenRouter and to LangChain's raven-1 service, both in the US
+- Your agent always shows a dry run and asks before an upload. It stays within the scope you approved
+- Common API keys, tokens, passwords in URLs, and email addresses are redacted before upload. This is a safety net, not a guarantee: passwords in prose, customer data, and proprietary code aren't caught
+- raven-1 is zero data retention per [LangChain's docs](https://docs.langchain.com/langsmith/online-evaluations-trajectory-model). OpenRouter's own data policies also apply
+- The UI and the ledger stay on your machine
+
+## Supported sources
+
+| Source | Transcripts | Notes |
+|---|---|---|
+| Claude Code | `~/.claude/projects` | Kept 30 days by default |
+| Codex | `~/.codex/sessions` | Current rollout format only |
+| Cowork | Claude app data on the same Mac | Studied from Claude Code or Codex |
+
+Running the plugin *inside* Cowork is experimental. Cowork's sandbox has a network allowlist, which may block openrouter.ai, and it only sees folders you attach. To include Cowork sessions, run `/study-conversations` from Claude Code or Codex on the same machine.
+
+## Using learned skills in Cowork
+
+Cowork has no local skills folder, so a learned skill reaches Cowork (and claude.ai) through your Claude account. Once it's there, your account also syncs it to Claude Code.
+
+Every approved skill is copied to `~/Documents/Claude learned skills`, with a `SYNC.json` that lists which ones your account is missing or has an older version of. To add them:
+
+1. Approve the skill as usual.
+2. Install this plugin in Cowork once: **Customize > Plugins**, then upload the repo zip or add the marketplace `langchain-samples/coding-agent-self-improvement`.
+3. In Cowork, say **"sync my learned skills"**. The first time, it asks for access to `~/Documents/Claude learned skills`.
+4. It saves each skill that needs it with Cowork's built-in `save_skill` tool. It doesn't change the text.
+5. The plugin notices on its next run. It removes its own Claude Code copy so the skill doesn't load twice. Codex keeps a local copy.
+
+After you edit or update a skill, the copy in your account is older. The page says "Changed since you added it", and `si.py skills` says so too. Say "sync my learned skills" again to update it.
+
+To have this happen without asking, ask Cowork to make a daily scheduled task that runs "sync my learned skills".
+
+A few honest caveats:
+
+- `save_skill` is an undocumented Cowork tool. It may ask you to confirm each save, and it could change in a future release
+- The sync skill never deletes anything. If you remove a learned skill that's in your account, delete it yourself in **Customize > Skills**
+- There's no public API for adding skills to a Claude account. Skills created with Anthropic's Skills API stay in the API and don't reach claude.ai
+
+**Fallback: upload by hand.** Click **Add to Claude** on the page, or run `si.py add-to-claude <slug>`. It shows the upload-ready file in Finder. In the Claude desktop app, go to **Customize > Skills > Add > Upload skill** and choose that file. This always works, even if `save_skill` changes.
+
+To move the folder, set `"cowork_folder"` in `~/.coding-agent-self-improvement/config.json`. Set it to `""` to turn the folder off.
+
+## Limits
+
+- **History:** Claude Code deletes transcripts after 30 days by default. Raise `cleanupPeriodDays` in `~/.claude/settings.json` if you want the plugin to see more
+- **Formats:** Claude Code and Codex transcript formats are internal and can change between versions
+- **Measurement is a signal, not an experiment.** Sessions after a skill ships may be different work than the ones before. Every rate shows how many sessions it covers, and a skill isn't called "working" until 10 sessions have run since it was installed
+- **Pricing:** raven-1 is in beta and free until 2027-01-01. After that it costs about $0.00075 per request plus $0.0025 per million input tokens, so a few hundred sessions cost cents to a few dollars
+- **Sessions per request:** each request is capped at 40 MB and 10 questions. Larger sessions are skipped and reported
+
+## How this differs from built-in features
+
+- **Claude Code `/insights`:** writes a report on your recent sessions, including friction points. It doesn't write skills
+- **Auto memory (Claude Code) and Codex Memories:** save corrections and preferences as notes
+- **This plugin:** turns recurring corrections into skills, keeps a record of each weakness over time, and measures with the same question whether the skill reduced it
+
+These work together. Use memory for facts and preferences, and this plugin for procedures your agent keeps getting wrong.
+
+## Credits
+
+The upload, redaction, caching, and evidence resolution come from Harrison Chase's [agent-trace-analyzer](https://github.com/hwchase17/agent-trace-analyzer). It's vendored unmodified at `skills/_lib/vendor/agent-trace-analyzer/` (MIT), with the source commit in `VENDORED.md`. If you only want to ask raven-1 your own questions about your sessions, use that skill directly.
+
+## Repo layout
+
+```
+coding-agent-self-improvement/
+├── .claude-plugin/              # Claude Code plugin + marketplace manifests
+├── .codex-plugin/               # Codex plugin manifest
+├── skills/
+│   ├── study-conversations/     # detect, group, draft, approve
+│   ├── update-skills/           # the same loop, incremental, plus measurement
+│   ├── capture/                 # the current session, turn by turn
+│   ├── show-me-what-you-learned/
+│   ├── review-learned-skills/   # approve, reject, edit, lock in chat
+│   ├── sync-learned-skills/     # in Cowork: save approved skills to your Claude account
+│   └── _lib/                    # shared code (not a skill)
+│       ├── si.py                # CLI the skills call
+│       ├── selfimprove/         # sources, ledger, skill store, measurement, UI
+│       ├── questions/           # the fixed detection questions
+│       ├── references/          # how to write skills and questions
+│       ├── ui/                  # the HTML template
+│       └── vendor/agent-trace-analyzer/
+└── tests/
+```
+
+## Development
+
+```bash
+python3 -m unittest discover tests
+```
+
+Tests use a fake analyzer and temporary folders. They don't call raven-1 or touch your real sessions.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

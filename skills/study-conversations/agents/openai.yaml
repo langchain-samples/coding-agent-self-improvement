@@ -1,0 +1,6 @@
+interface:
+  display_name: "Study Conversations"
+  short_description: "Find where you steer your agent and draft skills for it"
+  default_prompt: "Use $study-conversations to study my past coding-agent sessions and draft skills for recurring weaknesses."
+policy:
+  allow_implicit_invocation: false

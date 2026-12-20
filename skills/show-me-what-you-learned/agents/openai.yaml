@@ -1,0 +1,6 @@
+interface:
+  display_name: "Show Me What You Learned"
+  short_description: "Open a local page of weaknesses, skills and results"
+  default_prompt: "Use $show-me-what-you-learned to open the page of what you have learned."
+policy:
+  allow_implicit_invocation: false

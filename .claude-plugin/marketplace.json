@@ -1,0 +1,16 @@
+{
+  "name": "coding-agent-self-improvement",
+  "owner": {
+    "name": "LangChain"
+  },
+  "metadata": {
+    "description": "Turn the places you steer your coding agent into skills, and measure whether they help"
+  },
+  "plugins": [
+    {
+      "name": "coding-agent-self-improvement",
+      "source": "./",
+      "description": "raven-1 finds recurring weaknesses in your Claude Code, Codex, and Cowork sessions; your agent drafts skills you approve; later runs measure whether each weakness went down"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Sync learned skills"
+  short_description: "Save approved learned skills to your Claude account (Cowork)"
+  default_prompt: "Use $sync-learned-skills to save my approved learned skills to my Claude account."

@@ -1,0 +1,541 @@
+#!/usr/bin/env python3
+"""coding-agent-self-improvement CLI. Python 3.8+, standard library only.
+
+    si.py doctor | status
+    si.py scan --host H (--dry-run | --yes) [--sources a,b] [--since 30d] [--limit N] [--detect-only | --measure-only]
+    si.py capture --host H (--dry-run | --yes) [--session current|ID] [--source S] [--turns 3]
+    si.py pack [--session ID] [--weakness W-001] [--all] [--max 60]
+    si.py weakness list | add --file F | update W-001 --file F | retire W-001
+    si.py assign W-001 SIG... | dismiss SIG...
+    si.py draft W-001 SLUG | stage SLUG [--note] | drafts | diff SLUG | show SLUG | skills
+    si.py approve SLUG [--note] [--force] | reject SLUG [--reason] | retire SLUG [--reason]
+    si.py lock SLUG | unlock SLUG | resolve SLUG --keep TARGET
+    si.py add-to-claude SLUG | added SLUG | not-added SLUG   (Claude account: Cowork, claude.ai, Claude Code)
+    si.py measure | ui [--open] [--static]
+
+Every command first notices hand edits to installed skills (sync).
+Data lives in ~/.coding-agent-self-improvement (override with SELF_IMPROVE_HOME).
+"""
+import argparse
+import json
+import os
+import sys
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from selfimprove import config, ledger, measure, raven, skillstore, sources  # noqa: E402
+
+NEEDS_CONSENT = ("A real run uploads transcripts. Run with --dry-run first, show the user what would be "
+                 "uploaded, and rerun with --yes once they agree.")
+
+
+UPLOAD_STEPS = ("In the Claude desktop app: Customize > Skills > Add > Upload skill, then choose that file. "
+                "It's saved to your Claude account, so Cowork, claude.ai and Claude Code all get it.")
+
+
+def _host(a):
+    h = getattr(a, "host", None) or sources.detect_host()
+    if h and h not in sources.SOURCES:
+        sys.exit("--host must be one of: %s" % ", ".join(sources.SOURCES))
+    return h
+
+
+def _date(s):
+    return (s or "")[:10] or "?"
+
+
+# --------------------------------------------------------------------------
+def cmd_doctor(a):
+    ok = True
+    print("Python %s" % sys.version.split()[0])
+    key, where = config.openrouter_key()
+    print("OpenRouter key: %s" % ("found (%s)" % where if key else
+          "NOT FOUND. In your own terminal (never in chat), either export OPENROUTER_API_KEY=... or run: "
+          "pbpaste > %s && chmod 600 %s" % (config.home() / "openrouter.key", config.home() / "openrouter.key")))
+    if key and config.key_problem(key):
+        print("  but it looks wrong: %s. Copy the key again and rerun the command above." % config.key_problem(key))
+        key = None
+    ok &= bool(key)
+    host = _host(a)
+    print("Running in: %s" % (host or "unknown (pass --host)"))
+    print("Ledger: %s" % config.home())
+    print("\nTranscripts:")
+    found = 0
+    for s in sources.SOURCES:
+        files = sources.list_files(s)
+        found += len(files)
+        if files:
+            old = min(f.stat().st_mtime for f in files)
+            import time
+            print("  %-12s %4d sessions, oldest %d days ago  (%s)" % (
+                s, len(files), (time.time() - old) // 86400, sources.root(s)))
+        else:
+            print("  %-12s none found" % s)
+    if not found:
+        print("  No transcripts visible. Inside Cowork's sandbox this is expected: run this plugin from "
+              "Claude Code or Codex on the same machine (it can read Cowork sessions with --sources cowork).")
+    settings = config.claude_home() / "settings.json"
+    days = 30
+    try:
+        days = json.loads(settings.read_text()).get("cleanupPeriodDays", 30)
+    except (OSError, ValueError):
+        pass
+    if sources.list_files("claude-code"):
+        print("\nClaude Code deletes transcripts after %s days (cleanupPeriodDays)." % days
+              + (" Raise it in %s to keep more history to learn from." % settings if days <= 30 else ""))
+    print("\nInstall targets for approved skills:")
+    for t, p in config.targets().items():
+        print("  %-12s %s%s" % (t, p, "" if os.access(p if p.exists() else p.parent, os.W_OK) else "  (NOT WRITABLE)"))
+    if not getattr(a, "no_network", False):
+        try:
+            urllib.request.urlopen("https://openrouter.ai/api/v1/models", timeout=8)
+            print("\nopenrouter.ai: reachable")
+        except Exception as e:  # noqa: BLE001
+            ok = False
+            print("\nopenrouter.ai: NOT reachable (%s). Inside a sandbox, allow the domain or run from your own terminal."
+                  % type(e).__name__)
+    print("\n" + ("Ready." if ok else "Fix the items above before a real run."))
+
+
+def cmd_status(a):
+    sig = ledger.signals()
+    asg = ledger.assignments()
+    ws = ledger.weaknesses()
+    metas = skillstore.all_meta()
+    sess = ledger.sessions()
+    by_src = {}
+    for v in sess.values():
+        by_src[v.get("source")] = by_src.get(v.get("source"), 0) + 1
+    print("Sessions analyzed: %d (%s)" % (len(sess), ", ".join("%s %d" % kv for kv in sorted(by_src.items())) or "none"))
+    un = sum(1 for s in sig if s not in asg)
+    dis = sum(1 for s in sig if asg.get(s) == "dismissed")
+    print("Signals: %d (%d unassigned, %d dismissed)" % (len(sig), un, dis))
+    st = {}
+    for w in ws:
+        st[w["status"]] = st.get(w["status"], 0) + 1
+    print("Weaknesses: %d (%s)" % (len(ws), ", ".join("%s %d" % kv for kv in sorted(st.items())) or "none"))
+    print("Drafts waiting for review: %d" % len(skillstore.pending_drafts()))
+    print("Installed skills: %d" % sum(1 for m in metas if m["status"] == "installed"))
+    conf = [m["name"] for m in metas if m.get("conflict")]
+    if conf:
+        print("Edit conflicts: %s" % ", ".join(conf))
+
+
+# --------------------------------------------------------------------------
+def cmd_scan(a):
+    if not a.dry_run and not a.yes:
+        sys.exit(NEEDS_CONSENT)
+    host = _host(a)
+    srcs = a.sources.split(",") if a.sources else [s for s in sources.SOURCES if sources.list_files(s)]
+    bad = [s for s in srcs if s not in sources.SOURCES]
+    if bad:
+        sys.exit("Unknown source: %s" % ", ".join(bad))
+    if not srcs:
+        sys.exit("No transcripts found. Run `si.py doctor`.")
+    before = len(ledger.signals())
+    failures = 0
+    for src in srcs:
+        files = sources.list_files(src)
+        if not files:
+            print("\n== %s: no transcripts, skipped" % src)
+            continue
+        exclude = []
+        if host == src:
+            cur = sources.current_session(host)
+            if cur:
+                exclude.append(cur.stem)
+                print("\n(excluding the running session %s; use /capture for it)" % cur.stem[:8])
+        explicit = files if src == "cowork" else None
+        common = dict(files=explicit, exclude=exclude, dry_run=a.dry_run, yes=a.yes, since=a.since, limit=a.limit)
+        if not a.measure_only:
+            print("\n== %s: detecting where you steered the agent ==" % src)
+            failures += raven.run(src, raven.steering_arg(), raven.detect_out(src), **common) != 0
+        if not a.detect_only:
+            for batch, qs in sorted(ledger.measurement_batches().items()):
+                print("\n== %s: measuring %d weakness%s (%s) ==" % (src, len(qs), "es" if len(qs) > 1 else "", ", ".join(qs)))
+                failures += raven.run(src, raven.batch_arg(batch, qs), raven.measure_out(src, batch), **common) != 0
+    if a.dry_run:
+        print("\nDry run: nothing was uploaded.")
+        return
+    sig = ledger.rebuild_signals()
+    snap = measure.compute()
+    asg = ledger.assignments()
+    un = sum(1 for s in sig if s not in asg)
+    ledger.event("scan", "Studied sessions from %s: %d new signals" % (", ".join(srcs), max(0, len(sig) - before)))
+    print("\nSignals: %d total, %d new, %d unassigned." % (len(sig), max(0, len(sig) - before), un))
+    verdicts = {}
+    for m in snap["weaknesses"].values():
+        verdicts[m["verdict"]] = verdicts.get(m["verdict"], 0) + 1
+    if verdicts:
+        print("Weakness verdicts: %s" % ", ".join("%s %d" % kv for kv in sorted(verdicts.items())))
+    if failures:
+        print("%d analyzer run(s) failed; rerunning the same command retries only what is missing." % failures)
+    print("Next: `si.py pack` to read the evidence.")
+
+
+def _find_session(src, prefix):
+    for f in sources.list_files(src):
+        if f.stem.startswith(prefix) or prefix in f.stem:
+            return f
+    return None
+
+
+def cmd_capture(a):
+    if not a.dry_run and not a.yes:
+        sys.exit(NEEDS_CONSENT)
+    host = _host(a)
+    src = a.source or host
+    if not src:
+        sys.exit("Pass --host (or --source) so I know which agent's transcript to read.")
+    f = sources.current_session(src) if a.session == "current" else _find_session(src, a.session)
+    if not f:
+        sys.exit("No %s transcript found for session %r." % (src, a.session))
+    print("Session: %s (%s)" % (f.stem, f))
+    rc = raven.run(src, raven.steering_arg(), raven.capture_out(src), files=[f], turns=a.turns,
+                   dry_run=a.dry_run, yes=a.yes)
+    if a.dry_run:
+        print("\nDry run: nothing was uploaded.")
+        return
+    if rc != 0:
+        sys.exit("The analyzer failed (exit %d)." % rc)
+    ledger.rebuild_signals()
+    ledger.event("capture", "Captured lessons from session %s" % f.stem[:8])
+    print()
+    _pack(file=str(f), include_all=True, max_n=80)
+
+
+# --------------------------------------------------------------------------
+def _weakness_lines():
+    metas = {m["slug"]: m for m in skillstore.all_meta()}
+    out = []
+    for w in ledger.weaknesses():
+        sigs = ledger.weakness_signals(w["id"])
+        sk = metas.get(w.get("skill") or "")
+        out.append("- **%s** · %s — %s  \n  status %s · %d signals in %d sessions%s" % (
+            w["id"], w["title"], w["summary"], w["status"], len(sigs), len({(s["source"], s["session"]) for s in sigs}),
+            " · skill %s v%d%s" % (sk["name"], sk["version"], " (locked)" if sk.get("locked") else "") if sk else ""))
+    return out
+
+
+def _pack(session=None, weakness=None, include_all=False, max_n=60, file=None):
+    sig = ledger.signals()
+    asg = ledger.assignments()
+    rows = list(sig.values())
+    if file:
+        rows = [s for s in rows if s.get("file") == file]
+    if session:
+        rows = [s for s in rows if s["session"].startswith(session) or Path(s.get("file") or "").stem.startswith(session)]
+    if weakness:
+        rows = [s for s in rows if asg.get(s["id"]) == weakness]
+    elif not include_all:
+        rows = [s for s in rows if s["id"] not in asg]
+    rows.sort(key=lambda s: (s.get("start") or ""), reverse=True)
+    total = len(rows)
+    rows = rows[:max_n]
+    print("## Existing weaknesses\n")
+    print("\n".join(_weakness_lines()) or "(none yet)")
+    what = "Signals for %s" % weakness if weakness else ("Signals" if include_all else "Unassigned signals")
+    print("\n## %s (%d shown of %d)\n" % (what, len(rows), total))
+    by_q = {}
+    for s in rows:
+        by_q.setdefault(s["question"], []).append(s)
+    for q, ss in sorted(by_q.items(), key=lambda kv: -len(kv[1])):
+        print("### %s (%d)\n" % (q, len(ss)))
+        for s in ss:
+            seg = " · part %s/%s" % (s["segment"], s["segments"]) if s.get("segments", 1) and (s.get("segments") or 1) > 1 else ""
+            val = s["value"] if isinstance(s["value"], str) else "P=%.2f" % s["value"]
+            tag = "" if s["id"] not in asg else " · [%s]" % asg[s["id"]]
+            print("- `%s` · %s · %s · %s%s · %s%s" % (
+                s["id"], s["source"], s.get("title") or s.get("project") or "?", _date(s.get("start")), seg, val, tag))
+            if not s["quotes"]:
+                print("  (no quote returned: unverified)")
+            for qt in s["quotes"]:
+                print("  > %s%s" % (qt["quote"][:300], "  (line %s)" % qt["line"] if qt.get("line") else ""))
+        print()
+
+
+def cmd_pack(a):
+    _pack(a.session, a.weakness, a.all, a.max)
+
+
+def _spec(path):
+    try:
+        return json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        sys.exit("Could not read %s: %s" % (path, e))
+
+
+def cmd_weakness(a):
+    if a.action == "list":
+        print("\n".join(_weakness_lines()) or "No weaknesses yet.")
+    elif a.action == "add":
+        w = ledger.add_weakness(_spec(a.file))
+        print("Added %s: %s" % (w["id"], w["title"]))
+    elif a.action == "update":
+        w = ledger.update_weakness(a.id, _spec(a.file))
+        print("Updated %s" % w["id"])
+    elif a.action == "retire":
+        w = ledger.update_weakness(a.id, {"status": "retired"})
+        ledger.event("weakness", "Retired weakness %s" % w["title"], weakness=w["id"])
+        print("Retired %s. Its skill (if any) stays installed until you run `si.py retire <slug>`." % w["id"])
+
+
+def cmd_assign(a):
+    ledger.get_weakness(a.weakness)
+    ledger.assign(a.signals, a.weakness)
+    print("Assigned %d signal(s) to %s." % (len(a.signals), a.weakness))
+
+
+def cmd_dismiss(a):
+    ledger.assign(a.signals, "dismissed")
+    print("Dismissed %d signal(s)." % len(a.signals))
+
+
+# --------------------------------------------------------------------------
+def cmd_draft(a):
+    d = skillstore.new_draft(a.slug, a.weakness)
+    meta = skillstore.read_meta(a.slug)
+    print("Draft folder: %s" % d)
+    print("Write the skill to: %s" % (d / "SKILL.md"))
+    print("Frontmatter name must be: %s" % meta["name"])
+    if meta["version"]:
+        print("This updates v%d; the draft starts from the installed text, which may include the user's own edits." % meta["version"])
+    print("When done: si.py stage %s --note \"why\"" % a.slug)
+
+
+def cmd_stage(a):
+    meta = skillstore.stage(a.slug, a.note or "")
+    print("Staged %s for review. Nothing is installed until the user approves." % meta["name"])
+    print(skillstore.diff(a.slug) or "(no changes from the installed version)")
+
+
+def cmd_drafts(a):
+    ds = skillstore.pending_drafts()
+    if not ds:
+        print("No drafts waiting for review.")
+    for m in ds:
+        d = skillstore.skill_dir(m["slug"]) / "draft" / "SKILL.md"
+        print("- %s (%s, weakness %s)%s\n  edit: %s" % (m["name"], "update to v%d" % m["version"] if m["version"] else "new",
+                                                         m["weakness"], " · " + m["draft_note"] if m.get("draft_note") else "", d))
+
+
+def cmd_diff(a):
+    print(skillstore.diff(a.slug) or "(no differences)")
+
+
+def cmd_show(a):
+    m = skillstore.read_meta(a.slug)
+    print("%s · %s · v%d%s" % (m["name"], m["status"], m["version"], " · locked" if m.get("locked") else ""))
+    for v in m["versions"]:
+        print("  v%d by %s at %s%s" % (v["v"], v["author"], v["at"], " · " + v["note"] if v.get("note") else ""))
+    for t, p in (m.get("targets") or {}).items():
+        print("  %s: %s%s" % (t, p, "  (edited differently: conflict)" if t in (m.get("conflict") or {}) else ""))
+    if m.get("conflict"):
+        print("  Resolve with: si.py resolve %s --keep <%s>" % (a.slug, "|".join(sorted(m["conflict"]))))
+    d = skillstore.skill_dir(a.slug) / "draft"
+    src = d if d.is_dir() else skillstore.version_dir(a.slug, m["version"]) if m["version"] else None
+    if src:
+        print("\n--- %s ---\n" % ("draft" if src == d else "installed v%d" % m["version"]))
+        print(skillstore.skill_text(src))
+
+
+def cmd_skills(a):
+    ms = skillstore.all_meta()
+    if not ms:
+        print("No learned skills yet.")
+    for m in ms:
+        last = m["versions"][-1]["author"] if m["versions"] else "-"
+        pend = " · draft waiting" if (skillstore.skill_dir(m["slug"]) / "draft").is_dir() else ""
+        acct = {"added": " · in your Claude account", "changed": " · Claude account has an older version",
+                "not-added": " · not in your Claude account"}[skillstore.account_state(m)] if m["status"] == "installed" else ""
+        print("- %s · %s · v%d (last by %s)%s%s%s%s" % (m["name"], m["status"], m["version"], last,
+                                                      " · locked" if m.get("locked") else "",
+                                                      " · CONFLICT" if m.get("conflict") else "", pend, acct))
+
+
+def cmd_approve(a):
+    m = skillstore.approve(a.slug, a.note or "", a.force)
+    print("Installed %s v%d:" % (m["name"], m["version"]))
+    for t, p in m["targets"].items():
+        print("  %s: %s" % (t, p))
+    print("It loads in new sessions. Edit those files by hand anytime; your edits are kept.")
+    state = skillstore.account_state(m)
+    if state == "changed":
+        print("Your Claude account has an older version. To update Cowork: si add-to-claude %s" % m["slug"])
+    elif state == "not-added":
+        print("Cowork can't use it until it's in your Claude account: si add-to-claude %s" % m["slug"])
+
+
+def cmd_add_to_claude(a):
+    m = skillstore.read_meta(a.slug)
+    if m["status"] != "installed":
+        sys.exit("%s isn't approved yet." % m["name"])
+    md = skillstore.export(m)
+    print("Upload this file: %s" % md)
+    print(UPLOAD_STEPS)
+    print("Afterwards the plugin notices it on its own; if it doesn't, run: si added %s" % m["slug"])
+    if sys.platform == "darwin" and not a.no_reveal:
+        import subprocess
+        subprocess.call(["open", "-R", str(md)])
+
+
+def cmd_added(a):
+    m = skillstore.mark_added(a.slug)
+    print("Marked %s as in your Claude account (v%d). Claude Code now gets it from the account, so the "
+          "local Claude Code copy was removed." % (m["name"], m["version"]))
+
+
+def cmd_not_added(a):
+    m = skillstore.mark_not_added(a.slug)
+    print("%s is no longer marked as in your Claude account; reinstalled the local Claude Code copy." % m["name"])
+
+
+def cmd_reject(a):
+    m = skillstore.reject(a.slug, a.reason or "")
+    print("Rejected the draft of %s." % m["name"])
+
+
+def cmd_retire(a):
+    m = skillstore.retire(a.slug, a.reason or "")
+    print("Removed %s from your agents. Its versions stay in the ledger." % m["name"])
+    if skillstore.in_account(m):
+        print("It's still in your Claude account: remove it in the Claude app under Customize > Skills.")
+
+
+def cmd_lock(a):
+    m = skillstore.set_lock(a.slug, a.cmd == "lock")
+    print("%s %s." % (m["name"], "locked: no more drafted changes" if m["locked"] else "unlocked"))
+
+
+def cmd_resolve(a):
+    m = skillstore.resolve(a.slug, a.keep)
+    print("Kept the %s copy of %s (now v%d) and copied it to the others." % (a.keep, m["name"], m["version"]))
+
+
+def cmd_measure(a):
+    snap = measure.compute()
+    names = {w["id"]: w["title"] for w in ledger.weaknesses()}
+    if not snap["weaknesses"]:
+        print("No weaknesses to measure yet.")
+    for wid, m in snap["weaknesses"].items():
+        line = "%s %s: %s" % (wid, names.get(wid, ""), m["verdict"])
+        if m["before"] and m["after"]:
+            line += " · before %s of %d sessions, after %s of %d" % (
+                "%.0f%%" % (100 * m["before"]["rate"]) if m["before"]["rate"] is not None else "-", m["before"]["n"],
+                "%.0f%%" % (100 * m["after"]["rate"]) if m["after"]["rate"] is not None else "-", m["after"]["n"])
+            if m["loaded"] and m["loaded"]["n"]:
+                line += " · skill loaded in %d of %d" % (m["loaded"]["k"], m["loaded"]["n"])
+        elif m["sessions"]:
+            line += " · in %d of %d sessions" % (m["flagged"], m["sessions"])
+        if m.get("after_remaining"):
+            line += " · needs %d more session%s after install" % (m["after_remaining"], "s" if m["after_remaining"] > 1 else "")
+        if m.get("last_seen"):
+            line += " · last seen %s" % m["last_seen"][:10]
+        print(line)
+
+
+def cmd_ui(a):
+    from selfimprove import ui
+    measure.compute()
+    if a.static or not a.open:
+        p = ui.render(open_browser=a.open)  # read-only file; the server is only started by --open
+        print("UI: %s" % p)
+        if not a.static:
+            print("(Read-only file. `ui --open` starts the private page server so skills can be edited on the page.)")
+        return
+    from selfimprove import server
+    url = server.ensure_running()
+    if url:
+        # The URL carries the page's private token. Don't print it: this output lands in the chat
+        # transcript, which later runs upload. Leave a private file that opens the page instead.
+        link = config.home() / "ui" / "open.html"
+        link.write_text('<!doctype html><meta http-equiv="refresh" content="0;url=%s">' % url, encoding="utf-8")
+        os.chmod(link, 0o600)
+        print("Opened the page in your browser. If it didn't open, open this file: %s" % link)
+        print("A private page server is running on this computer (127.0.0.1 only). It stops itself after "
+              "30 idle minutes. Skills can be edited on the page.")
+        ui.open_url(url)
+        return
+    p = ui.render(open_browser=True)
+    print("UI: %s" % p)
+    print("Editing isn't available: the local page server could not start here, so this is a read-only file. "
+          "See %s" % (config.home() / "ui" / "server.log"))
+
+
+def cmd_ui_serve(a):
+    from selfimprove import server
+    server.serve()
+
+
+# --------------------------------------------------------------------------
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("doctor"); p.add_argument("--host"); p.add_argument("--no-network", action="store_true")
+    p.set_defaults(fn=cmd_doctor)
+    sub.add_parser("status").set_defaults(fn=cmd_status)
+
+    p = sub.add_parser("scan")
+    p.add_argument("--host"); p.add_argument("--sources"); p.add_argument("--since"); p.add_argument("--limit", type=int)
+    g = p.add_mutually_exclusive_group(); g.add_argument("--dry-run", action="store_true"); g.add_argument("--yes", action="store_true")
+    g = p.add_mutually_exclusive_group(); g.add_argument("--detect-only", action="store_true"); g.add_argument("--measure-only", action="store_true")
+    p.set_defaults(fn=cmd_scan)
+
+    p = sub.add_parser("capture")
+    p.add_argument("--host"); p.add_argument("--source", choices=sources.SOURCES); p.add_argument("--session", default="current")
+    p.add_argument("--turns", type=int, default=3)
+    g = p.add_mutually_exclusive_group(); g.add_argument("--dry-run", action="store_true"); g.add_argument("--yes", action="store_true")
+    p.set_defaults(fn=cmd_capture)
+
+    p = sub.add_parser("pack")
+    p.add_argument("--session"); p.add_argument("--weakness"); p.add_argument("--all", action="store_true")
+    p.add_argument("--max", type=int, default=60)
+    p.set_defaults(fn=cmd_pack)
+
+    p = sub.add_parser("weakness")
+    wsub = p.add_subparsers(dest="action", required=True)
+    wsub.add_parser("list")
+    x = wsub.add_parser("add"); x.add_argument("--file", required=True)
+    x = wsub.add_parser("update"); x.add_argument("id"); x.add_argument("--file", required=True)
+    x = wsub.add_parser("retire"); x.add_argument("id")
+    p.set_defaults(fn=cmd_weakness)
+
+    p = sub.add_parser("assign"); p.add_argument("weakness"); p.add_argument("signals", nargs="+"); p.set_defaults(fn=cmd_assign)
+    p = sub.add_parser("dismiss"); p.add_argument("signals", nargs="+"); p.set_defaults(fn=cmd_dismiss)
+
+    p = sub.add_parser("draft"); p.add_argument("weakness"); p.add_argument("slug"); p.set_defaults(fn=cmd_draft)
+    p = sub.add_parser("stage"); p.add_argument("slug"); p.add_argument("--note"); p.set_defaults(fn=cmd_stage)
+    sub.add_parser("drafts").set_defaults(fn=cmd_drafts)
+    p = sub.add_parser("diff"); p.add_argument("slug"); p.set_defaults(fn=cmd_diff)
+    p = sub.add_parser("show"); p.add_argument("slug"); p.set_defaults(fn=cmd_show)
+    sub.add_parser("skills").set_defaults(fn=cmd_skills)
+    p = sub.add_parser("approve"); p.add_argument("slug"); p.add_argument("--note"); p.add_argument("--force", action="store_true")
+    p.set_defaults(fn=cmd_approve)
+    p = sub.add_parser("reject"); p.add_argument("slug"); p.add_argument("--reason"); p.set_defaults(fn=cmd_reject)
+    p = sub.add_parser("retire"); p.add_argument("slug"); p.add_argument("--reason"); p.set_defaults(fn=cmd_retire)
+    for c in ("lock", "unlock"):
+        p = sub.add_parser(c); p.add_argument("slug"); p.set_defaults(fn=cmd_lock)
+    p = sub.add_parser("resolve"); p.add_argument("slug"); p.add_argument("--keep", required=True); p.set_defaults(fn=cmd_resolve)
+    p = sub.add_parser("add-to-claude"); p.add_argument("slug"); p.add_argument("--no-reveal", action="store_true")
+    p.set_defaults(fn=cmd_add_to_claude)
+    p = sub.add_parser("added"); p.add_argument("slug"); p.set_defaults(fn=cmd_added)
+    p = sub.add_parser("not-added"); p.add_argument("slug"); p.set_defaults(fn=cmd_not_added)
+    sub.add_parser("measure").set_defaults(fn=cmd_measure)
+    p = sub.add_parser("ui"); p.add_argument("--open", action="store_true"); p.add_argument("--static", action="store_true")
+    p.set_defaults(fn=cmd_ui)
+    sub.add_parser("ui-serve").set_defaults(fn=cmd_ui_serve)  # internal: started by `ui --open`
+
+    a = ap.parse_args(argv)
+    a.slug = getattr(a, "slug", None)
+    if getattr(a, "slug", None) and a.slug.startswith(config.load()["skill_prefix"]):
+        a.slug = a.slug[len(config.load()["skill_prefix"]):]  # accept "learned-x" as well as "x"
+    for msg in skillstore.sync():
+        print("Noticed: " + msg)
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()

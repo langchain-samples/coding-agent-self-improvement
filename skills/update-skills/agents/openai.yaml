@@ -1,0 +1,6 @@
+interface:
+  display_name: "Update Skills"
+  short_description: "Study new sessions, measure learned skills, propose updates"
+  default_prompt: "Use $update-skills to study my new sessions and check whether my learned skills are working."
+policy:
+  allow_implicit_invocation: false

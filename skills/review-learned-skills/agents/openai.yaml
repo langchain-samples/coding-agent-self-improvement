@@ -1,0 +1,4 @@
+interface:
+  display_name: "Review Learned Skills"
+  short_description: "Approve, reject, edit or lock learned skills"
+  default_prompt: "Use $review-learned-skills to review my pending learned-skill drafts."

@@ -1,0 +1,21 @@
+{
+  "name": "coding-agent-self-improvement",
+  "displayName": "Coding Agent Self-Improvement",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "Find where you had to steer your coding agent, write a skill for each recurring weakness, and measure whether it went down, using LangChain's raven-1 trajectory model",
+  "author": {
+    "name": "LangChain"
+  },
+  "repository": "https://github.com/langchain-samples/coding-agent-self-improvement",
+  "keywords": [
+    "skills",
+    "traces",
+    "evals",
+    "claude-code",
+    "codex",
+    "raven-1",
+    "self-improvement"
+  ],
+  "skills": "./skills/"
+}

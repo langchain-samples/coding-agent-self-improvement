@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# macOS
+.DS_Store
+
+# Output of the vendored analyzer if run by hand inside the repo.
+# These files quote private sessions: never commit them.
+raven_results*.jsonl
+report*.md
+
+# The ledger (signals, weaknesses, drafts, the UI) lives outside the repo in
+# ~/.coding-agent-self-improvement (or $SELF_IMPROVE_HOME). Never copy it in here.
+.coding-agent-self-improvement/

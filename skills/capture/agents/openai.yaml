@@ -1,0 +1,6 @@
+interface:
+  display_name: "Capture"
+  short_description: "Turn the steering in this session into a skill"
+  default_prompt: "Use $capture to find where I had to steer you in this session and draft a skill for it."
+policy:
+  allow_implicit_invocation: false
