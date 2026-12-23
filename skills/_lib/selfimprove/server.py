@@ -224,15 +224,22 @@ def _installed_meta(slug):
 
 
 def reveal_in_finder(path):
-    """Show the file in Finder (macOS only). The path always comes from skillstore.export,
-    never from the request. Returns True if Finder was asked to show it."""
-    if sys.platform != "darwin":
-        return False
-    try:
-        return subprocess.run(["open", "-R", str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=10).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
+    """Show the file in Finder (macOS) or File Explorer (Windows). The path always comes
+    from skillstore.export, never from the request. Returns True if shown."""
+    if sys.platform == "darwin":
+        try:
+            return subprocess.run(["open", "-R", str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, timeout=10).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+    if sys.platform == "win32":
+        try:
+            subprocess.Popen(["explorer", "/select," + str(os.path.abspath(str(path)))],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        except OSError:
+            return False
+    return False
 
 
 def reveal(slug, payload):

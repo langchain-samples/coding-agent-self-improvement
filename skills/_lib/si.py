@@ -51,10 +51,15 @@ def cmd_doctor(a):
     ok = True
     print("Python %s" % sys.version.split()[0])
     key, where = config.openrouter_key()
-    print("OpenRouter key: %s" % ("found (%s)" % where if key else
-          "NOT FOUND. Run `si.py setup --open` (or call si_open_setup in Cowork) to paste it into a private "
-          "local page, or in your own terminal run: pbpaste > %s && chmod 600 %s"
-          % (config.home() / "openrouter.key", config.home() / "openrouter.key")))
+    key_hint = (
+        "NOT FOUND. Run `si.py setup --open` (or call si_open_setup in Cowork) to paste it into a private "
+        "local page, or set OPENROUTER_API_KEY in your environment."
+        if sys.platform == "win32" else
+        "NOT FOUND. Run `si.py setup --open` (or call si_open_setup in Cowork) to paste it into a private "
+        "local page, or in your own terminal run: pbpaste > %s && chmod 600 %s"
+        % (config.home() / "openrouter.key", config.home() / "openrouter.key")
+    )
+    print("OpenRouter key: %s" % ("found (%s)" % where if key else key_hint))
     if key and config.key_problem(key):
         print("  but it looks wrong: %s. Re-enter it via `si.py setup --open`." % config.key_problem(key))
         key = None
@@ -76,10 +81,10 @@ def cmd_doctor(a):
             print("  %-13s none found" % s)
     cloud = cowork_cloud.status()
     if cloud["auto_sync_supported"]:
-        print("  (Cloud Cowork: signed-in Claude Desktop detected on macOS; `sync-cloud` or `scan` will pull cloud sessions.)")
+        print("  (Cloud Cowork: signed-in Claude Desktop detected; `sync-cloud` or `scan` will pull cloud sessions.)")
     elif not cloud["cached_sessions"]:
-        print("  (Cloud Cowork: no cached cloud sessions yet. On macOS, sign in to Claude Desktop; on any OS, "
-              "import a Claude Export data ZIP via `si.py setup --open` or `si.py import-export <file>`.)")
+        print("  (Cloud Cowork: no cached cloud sessions yet. On macOS or Windows, sign in to Claude Desktop; "
+              "on any OS, import a Claude Export data ZIP via `si.py setup --open` or `si.py import-export <file>`.)")
     if not found and not cloud["auto_sync_supported"]:
         print("  No transcripts visible here. In Cowork, use the bundled self-improvement MCP tools so scans run on your computer.")
     settings = config.claude_home() / "settings.json"
@@ -437,6 +442,7 @@ def cmd_approve(a):
 
 
 def cmd_add_to_claude(a):
+    from selfimprove import server
     m = skillstore.read_meta(a.slug)
     if m["status"] != "installed":
         sys.exit("%s isn't approved yet." % m["name"])
@@ -444,9 +450,8 @@ def cmd_add_to_claude(a):
     print("Upload this file: %s" % md)
     print(UPLOAD_STEPS)
     print("Afterwards the plugin notices it on its own; if it doesn't, run: si added %s" % m["slug"])
-    if sys.platform == "darwin" and not a.no_reveal:
-        import subprocess
-        subprocess.call(["open", "-R", str(md)])
+    if not a.no_reveal:
+        server.reveal_in_finder(md)
 
 
 def cmd_added(a):
