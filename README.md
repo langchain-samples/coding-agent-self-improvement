@@ -42,7 +42,8 @@ Under the hood the skills call one script, `skills/_lib/si.py`. The commands you
 
 1. In Claude Desktop (**Cowork**), go to **Customize > Plugins** and add the marketplace `langchain-samples/coding-agent-self-improvement` (or upload the repo zip).
 2. The plugin bundles a local stdlib Python MCP server (`.mcp.json`) so `/study-conversations`, `/update-skills`, `/capture`, and `/show-me-what-you-learned` run directly inside Cowork — including cloud Cowork sessions.
-3. Run `/study-conversations`. If you haven't saved an OpenRouter key yet, Claude opens a private local setup page (`127.0.0.1`) in your browser where you can paste your key safely (never in chat), sync cloud Cowork sessions from your signed-in Claude Desktop account (macOS), or import a Claude `Export data` ZIP.
+3. Run `/study-conversations`. If you haven't saved an OpenRouter key yet, Claude opens a private local setup page (`127.0.0.1`) in your browser where you can paste your key safely (never in chat), sync cloud Cowork sessions from your signed-in Claude Desktop account (macOS & Windows), or import a Claude `Export data` ZIP.
+4. **Windows note:** `.mcp.json` launches `python3`; ensure `python3` is on your `PATH` (e.g. Python via `winget`, Microsoft Store, or `uv`). Automatic cloud sync reads Claude Desktop's Windows DPAPI + AES-256-GCM cookies (supporting both standard `%APPDATA%\Claude` and MSIX `LocalCache\Roaming\Claude` installs); if a newer Windows Chromium build enables App-Bound Encryption (`v20`), use the setup page's **Import Claude export (.zip / .json)** button instead.
 
 ### Claude Code
 
@@ -109,7 +110,7 @@ Everything the plugin learns lives in `~/.coding-agent-self-improvement/` (overr
 | Claude Code | `~/.claude/projects` | Kept 30 days by default |
 | Codex | `~/.codex/sessions` | Current rollout format only |
 | Cowork (local) | Claude app data on the same machine | `local-agent-mode-sessions` |
-| Cowork (cloud) | Synced from signed-in Claude Desktop (macOS) or imported from a Claude `Export data` ZIP | Cached as Claude Code JSONL under `~/.coding-agent-self-improvement/cache/cowork-cloud/` |
+| Cowork (cloud) | Synced from signed-in Claude Desktop (macOS & Windows) or imported from a Claude `Export data` ZIP | Cached as Claude Code JSONL under `~/.coding-agent-self-improvement/cache/cowork-cloud/` |
 
 Inside Cowork, the bundled local MCP server (`.mcp.json` → `skills/_lib/mcp_server.py`) runs on your computer so `/study-conversations`, `/update-skills`, `/capture`, and `/show-me-what-you-learned` can read local and cloud transcripts and call `raven-1` via OpenRouter directly from Cowork.
 

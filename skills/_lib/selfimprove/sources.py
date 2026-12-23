@@ -28,7 +28,25 @@ def cowork_roots():
         Path(os.environ.get("APPDATA", "~/AppData/Roaming")).expanduser() / "Claude" / "local-agent-mode-sessions",  # Windows
         Path("~/.config/Claude/local-agent-mode-sessions").expanduser(),  # Linux
     ]
-    return [p for p in cands if p.is_dir()]
+    # Windows MSIX-packaged Claude Desktop redirects %APPDATA%\Claude into Packages\Claude_*\LocalCache\Roaming\Claude.
+    local_appdata = os.environ.get("LOCALAPPDATA")
+    pkgs = (Path(local_appdata) if local_appdata else Path("~/AppData/Local").expanduser()) / "Packages"
+    if pkgs.is_dir():
+        try:
+            for entry in sorted(pkgs.iterdir()):
+                if entry.name.startswith("Claude_") and entry.is_dir():
+                    cands.append(entry / "LocalCache" / "Roaming" / "Claude" / "local-agent-mode-sessions")
+        except OSError:
+            pass
+    seen = set()
+    out = []
+    for p in cands:
+        if p.is_dir():
+            key = str(p.resolve())
+            if key not in seen:
+                seen.add(key)
+                out.append(p)
+    return out
 
 
 def root(source):

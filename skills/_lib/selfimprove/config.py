@@ -21,7 +21,7 @@ DEFAULTS = {
     # A visible copy of approved skills that Cowork can be given access to (Cowork can't see hidden folders
     # reliably). The sync-learned-skills skill reads it there and saves each skill to the Claude account.
     "cowork_folder": "~/Documents/Claude learned skills",
-    # Automatically sync cloud Cowork sessions from signed-in Claude Desktop on macOS before scans.
+    # Automatically sync cloud Cowork sessions from signed-in Claude Desktop (macOS & Windows) before scans.
     "cowork_cloud": True,
     "skill_prefix": "learned-",
     "min_sessions_for_skill": 2,   # a weakness seen in fewer sessions stays "observed"

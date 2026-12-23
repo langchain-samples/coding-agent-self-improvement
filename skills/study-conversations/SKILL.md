@@ -43,11 +43,11 @@ How to run commands:
    OpenRouter key is missing, call `si_open_setup` (or `si setup`) right away so the user can paste
    their key in the browser and come back. Mention once if Claude Code's `cleanupPeriodDays` is 30.
 2. **Dry run (including cloud Cowork).** Call `si_scan(dry_run=True)` (or `si scan --host <you> --dry-run`).
-   On macOS with Claude Desktop signed in, this automatically syncs cloud Cowork sessions
+   On macOS and Windows with Claude Desktop signed in, this automatically syncs cloud Cowork sessions
    (`cowork-cloud`) alongside local `cowork`, `claude-code`, and `codex` transcripts. Add `sources`
    or `since="30d"` to narrow it. It uploads nothing and lists sessions, sizes, and requests per source.
-   If no cloud Cowork sessions were found (for example on non-macOS), mention they can import a Claude
-   `Export data` ZIP on the setup page (`si_open_setup`).
+   If no cloud Cowork sessions were found (for example on Linux or if Windows App-Bound Encryption is enabled),
+   mention they can import a Claude `Export data` ZIP on the setup page (`si_open_setup`).
 3. **Ask once.** Tell the user, in one message: how many sessions and how many MB from which sources;
    that prompts, file contents and tool output go to OpenRouter and LangChain's raven-1 service (US);
    that common secrets are redacted, but that is a safety net, not a guarantee; and the cost (free

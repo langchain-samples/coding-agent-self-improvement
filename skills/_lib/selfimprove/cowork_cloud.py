@@ -1,18 +1,23 @@
-"""Cloud Cowork transcripts: sync from signed-in Claude Desktop (macOS) or import a Claude data export.
+"""Cloud Cowork transcripts: sync from signed-in Claude Desktop (macOS & Windows) or import a Claude data export.
 
 Standard library only (Python 3.8+). Zero third-party packages.
 
 Two paths produce Claude Code-compatible JSONL under `<ledger>/cache/cowork-cloud/`:
-1. Automatic macOS sync: reads the signed-in claude.ai session cookies from Claude Desktop's
-   local Chromium cookie store (`~/Library/Application Support/Claude/(Network/)Cookies` +
-   macOS Keychain `Claude Safe Storage`), then performs read-only, redirect-free GET requests
-   to `https://claude.ai/v1/code/sessions?tags=cowork-remote` and `/v1/code/sessions/<id>/events`.
-   Cookies are passed to `/usr/bin/curl` over stdin (`-K -`) so they never appear in argv, logs,
-   or disk files.
+1. Automatic macOS & Windows sync: reads the signed-in claude.ai session cookies from Claude
+   Desktop's local Chromium cookie store:
+   - macOS: `~/Library/Application Support/Claude/(Network/)Cookies` + Keychain `Claude Safe Storage` (AES-128-CBC).
+   - Windows: `%APPDATA%\\Claude\\(Network\\)Cookies` (and MSIX `LocalCache\\Roaming\\Claude`) + `Local State`
+     unwrapped via Windows DPAPI (`CryptUnprotectData`) and AES-256-GCM.
+   Then performs read-only, redirect-free GET requests to `https://claude.ai/v1/code/sessions?tags=cowork-remote`
+   and `/v1/code/sessions/<id>/events` using a Chrome TLS profile (`curl_cffi` or `uv run --with curl-cffi`),
+   passing cookies over stdin only so they never appear in argv, logs, or disk files.
 2. Export fallback (any OS): imports a Claude `Export data` ZIP or `conversations.json` file,
    converting conversations into the same Claude Code JSONL format so raven-1 can study them.
 """
+import base64
+import ctypes
 import hashlib
+import hmac
 import io
 import json
 import os
@@ -52,6 +57,9 @@ COOKIE_NAMES = (
     "activitySessionId",
 )
 DEFAULT_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    if sys.platform == "win32" else
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
@@ -162,6 +170,98 @@ def decrypt_chromium_cookie(host, encrypted, password):
         raise CloudCoworkError("Claude Desktop uses an unsupported cookie encryption version")
     key = hashlib.pbkdf2_hmac("sha1", password.encode("utf-8"), b"saltysalt", 1003, dklen=16)
     plain = aes128_cbc_decrypt(bytes(encrypted[3:]), key, iv=b" " * 16)
+    return _decode_cookie_plaintext(host, plain)
+
+
+# --------------------------------------------------------------------------
+# Pure-Python AES-256-GCM decryptor (FIPS 197 + NIST SP 800-38D) for Windows
+# --------------------------------------------------------------------------
+def _expand_key_256(key):
+    if len(key) != 32:
+        raise ValueError("AES-256 key must be 32 bytes")
+    w = [list(key[i:i + 4]) for i in range(0, 32, 4)]
+    for i in range(8, 60):
+        temp = list(w[i - 1])
+        if i % 8 == 0:
+            temp = [_SBOX[temp[1]] ^ _RCON[i // 8], _SBOX[temp[2]], _SBOX[temp[3]], _SBOX[temp[0]]]
+        elif i % 8 == 4:
+            temp = [_SBOX[b] for b in temp]
+        w.append([w[i - 8][j] ^ temp[j] for j in range(4)])
+    return [bytes(b for col in w[r * 4:(r + 1) * 4] for b in col) for r in range(15)]
+
+
+def _aes256_encrypt_block(block, round_keys):
+    s = [block[i] ^ round_keys[0][i] for i in range(16)]
+    for r in range(1, 15):
+        s = [
+            _SBOX[s[0]],  _SBOX[s[5]],  _SBOX[s[10]], _SBOX[s[15]],
+            _SBOX[s[4]],  _SBOX[s[9]],  _SBOX[s[14]], _SBOX[s[3]],
+            _SBOX[s[8]],  _SBOX[s[13]], _SBOX[s[2]],  _SBOX[s[7]],
+            _SBOX[s[12]], _SBOX[s[1]],  _SBOX[s[6]],  _SBOX[s[11]],
+        ]
+        if r < 14:
+            out = [0] * 16
+            for c in range(0, 16, 4):
+                a0, a1, a2, a3 = s[c], s[c + 1], s[c + 2], s[c + 3]
+                out[c]     = _gmul(a0, 2) ^ _gmul(a1, 3) ^ a2 ^ a3
+                out[c + 1] = a0 ^ _gmul(a1, 2) ^ _gmul(a2, 3) ^ a3
+                out[c + 2] = a0 ^ a1 ^ _gmul(a2, 2) ^ _gmul(a3, 3)
+                out[c + 3] = _gmul(a0, 3) ^ a1 ^ a2 ^ _gmul(a3, 2)
+            s = out
+        rk = round_keys[r]
+        s = [s[i] ^ rk[i] for i in range(16)]
+    return bytes(s)
+
+
+def _gf128_mul(x, y):
+    z = 0
+    v = y
+    for i in range(127, -1, -1):
+        if (x >> i) & 1:
+            z ^= v
+        lsb = v & 1
+        v >>= 1
+        if lsb:
+            v ^= 0xE1000000000000000000000000000000
+    return z
+
+
+def _ghash(h_int, aad, ciphertext):
+    y = 0
+    for data in (aad, ciphertext):
+        rem = len(data) % 16
+        padded = data if rem == 0 else data + b"\x00" * (16 - rem)
+        for i in range(0, len(padded), 16):
+            y = _gf128_mul(y ^ int.from_bytes(padded[i:i + 16], "big"), h_int)
+    lengths = (len(aad) * 8).to_bytes(8, "big") + (len(ciphertext) * 8).to_bytes(8, "big")
+    y = _gf128_mul(y ^ int.from_bytes(lengths, "big"), h_int)
+    return y.to_bytes(16, "big")
+
+
+def aes256_gcm_decrypt(ciphertext, key, nonce, tag, aad=b""):
+    """Decrypt AES-256-GCM (12-byte nonce, 16-byte tag) and verify authentication tag."""
+    if len(key) != 32 or len(nonce) != 12 or len(tag) != 16:
+        raise CloudCoworkError("Invalid AES-256-GCM parameters for Windows cookie decryption")
+    round_keys = _expand_key_256(key)
+    h_int = int.from_bytes(_aes256_encrypt_block(b"\x00" * 16, round_keys), "big")
+    j0 = bytes(nonce) + b"\x00\x00\x00\x01"
+    s_block = _ghash(h_int, bytes(aad), bytes(ciphertext))
+    j0_enc = _aes256_encrypt_block(j0, round_keys)
+    expected_tag = bytes(a ^ b for a, b in zip(j0_enc, s_block))
+    if not hmac.compare_digest(expected_tag, bytes(tag)):
+        raise CloudCoworkError("Claude Desktop cookie decryption failed (authentication tag mismatch)")
+    out = bytearray()
+    counter = 2
+    for i in range(0, len(ciphertext), 16):
+        ctr_block = bytes(nonce) + (counter & 0xFFFFFFFF).to_bytes(4, "big")
+        ks = _aes256_encrypt_block(ctr_block, round_keys)
+        chunk = ciphertext[i:i + 16]
+        out.extend(chunk[j] ^ ks[j] for j in range(len(chunk)))
+        counter += 1
+    return bytes(out)
+
+
+def _decode_cookie_plaintext(host, plain):
     digest = hashlib.sha256(host.encode("utf-8")).digest()
     if plain.startswith(digest):
         plain = plain[len(digest):]
@@ -169,6 +269,30 @@ def decrypt_chromium_cookie(host, encrypted, password):
         return plain.decode("utf-8")
     except UnicodeDecodeError as e:
         raise CloudCoworkError("Decrypted cookie for %s is not UTF-8" % host) from e
+
+
+def decrypt_windows_cookie(host, encrypted, master_key, dpapi_fn=None):
+    """Decrypt a Windows Chromium v10/v11 (AES-256-GCM) or legacy DPAPI cookie value."""
+    if not isinstance(encrypted, (bytes, bytearray)) or not encrypted:
+        raise CloudCoworkError("Claude Desktop cookie ciphertext is empty")
+    raw = bytes(encrypted)
+    if raw.startswith(b"v20"):
+        raise CloudCoworkError(
+            "Claude Desktop uses Windows App-Bound Encryption (v20) for cookies, which cannot be decrypted "
+            "outside Claude Desktop. Import a Claude Export data ZIP on the setup page instead."
+        )
+    if raw.startswith((b"v10", b"v11")):
+        if len(raw) < 3 + 12 + 16:
+            raise CloudCoworkError("Claude Desktop Windows cookie ciphertext is truncated")
+        if not master_key or len(master_key) != 32:
+            raise CloudCoworkError("Missing 32-byte Windows master key from Claude Desktop Local State")
+        nonce = raw[3:15]
+        ciphertext = raw[15:-16]
+        tag = raw[-16:]
+        plain = aes256_gcm_decrypt(ciphertext, master_key, nonce, tag)
+        return _decode_cookie_plaintext(host, plain)
+    plain = (dpapi_fn or _dpapi_unprotect)(raw)
+    return _decode_cookie_plaintext(host, plain)
 
 
 # --------------------------------------------------------------------------
@@ -218,18 +342,62 @@ def title_for(stem):
 
 
 # --------------------------------------------------------------------------
-# macOS Claude Desktop cookie store
+# macOS & Windows Claude Desktop cookie store
 # --------------------------------------------------------------------------
-def desktop_support_dir():
-    return Path("~/Library/Application Support/Claude").expanduser()
+def desktop_support_dirs(platform=None):
+    """Candidate Claude Desktop user-data directories for the active platform."""
+    plat = platform or sys.platform
+    if plat == "darwin":
+        return [Path("~/Library/Application Support/Claude").expanduser()]
+    if plat == "win32":
+        cands = []
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            cands.append(Path(appdata) / "Claude")
+        else:
+            cands.append(Path("~/AppData/Roaming/Claude").expanduser())
+        local_appdata = os.environ.get("LOCALAPPDATA")
+        pkgs = (Path(local_appdata) if local_appdata else Path("~/AppData/Local").expanduser()) / "Packages"
+        if pkgs.is_dir():
+            try:
+                for entry in sorted(pkgs.iterdir()):
+                    if entry.name.startswith("Claude_") and entry.is_dir():
+                        cands.append(entry / "LocalCache" / "Roaming" / "Claude")
+            except OSError:
+                pass
+        return cands
+    return [Path("~/.config/Claude").expanduser()]
 
 
-def cookie_db_path():
-    support = desktop_support_dir()
-    for rel in ("Cookies", os.path.join("Network", "Cookies")):
-        p = support / rel
-        if p.is_file():
-            return p
+def desktop_support_dir(platform=None):
+    cands = desktop_support_dirs(platform=platform)
+    for c in cands:
+        if c.is_dir():
+            return c
+    return cands[0]
+
+
+def cookie_db_path(platform=None):
+    for support in desktop_support_dirs(platform=platform):
+        for rel in (os.path.join("Network", "Cookies"), "Cookies"):
+            p = support / rel
+            if p.is_file():
+                return p
+    return None
+
+
+def local_state_path(db_path=None, platform=None):
+    if db_path is not None:
+        src = Path(db_path)
+        for parent in (src.parent, src.parent.parent):
+            cand = parent / "Local State"
+            if cand.is_file():
+                return cand
+        return None
+    for support in desktop_support_dirs(platform=platform):
+        cand = support / "Local State"
+        if cand.is_file():
+            return cand
     return None
 
 
@@ -243,9 +411,77 @@ def _validate_cookie_value(name, value):
     return value
 
 
+def _dpapi_unprotect(blob):
+    """Unwrap Windows DPAPI bytes via CryptUnprotectData (ctypes, stdlib only)."""
+    if sys.platform != "win32":
+        raise CloudCoworkError("Windows DPAPI decryption is only available on Windows.")
+    if not blob:
+        raise CloudCoworkError("Windows DPAPI input is empty.")
+    from ctypes import wintypes
+
+    class DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    crypt32.CryptUnprotectData.argtypes = [
+        ctypes.POINTER(DATA_BLOB),
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(DATA_BLOB),
+    ]
+    crypt32.CryptUnprotectData.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+
+    buf = ctypes.create_string_buffer(blob, len(blob))
+    in_blob = DATA_BLOB(len(blob), buf)
+    out_blob = DATA_BLOB()
+    ok = crypt32.CryptUnprotectData(ctypes.byref(in_blob), None, None, None, None, 0, ctypes.byref(out_blob))
+    if not ok:
+        raise CloudCoworkError(
+            "Windows DPAPI (CryptUnprotectData) failed to decrypt Claude Desktop credentials. "
+            "Sign in to Claude Desktop under this Windows account, or import a Claude Export data ZIP on the setup page."
+        )
+    try:
+        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+    finally:
+        if out_blob.pbData:
+            kernel32.LocalFree(out_blob.pbData)
+
+
+def _windows_master_key(db_path=None, dpapi_fn=None):
+    ls = local_state_path(db_path=db_path, platform="win32")
+    if not ls or not ls.is_file():
+        raise CloudCoworkError(
+            "Claude Desktop Local State file was not found on Windows. Sign in to Claude Desktop first, "
+            "or import a Claude Export data ZIP on the setup page."
+        )
+    try:
+        data = json.loads(ls.read_text(encoding="utf-8"))
+        enc_b64 = data["os_crypt"]["encrypted_key"]
+        raw = base64.b64decode(enc_b64)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise CloudCoworkError("Could not read os_crypt.encrypted_key from Claude Desktop Local State: %s" % e) from e
+    if raw.startswith(b"APPB"):
+        raise CloudCoworkError(
+            "Claude Desktop uses Windows App-Bound Encryption (APPB) in Local State, which cannot be decrypted "
+            "outside Claude Desktop. Import a Claude Export data ZIP on the setup page instead."
+        )
+    if not raw.startswith(b"DPAPI"):
+        raise CloudCoworkError("Claude Desktop Local State uses an unsupported key prefix.")
+    key = (dpapi_fn or _dpapi_unprotect)(raw[5:])
+    if len(key) != 32:
+        raise CloudCoworkError("Decrypted Windows cookie key has unexpected length (%d bytes)." % len(key))
+    return key
+
+
 def _keychain_password():
     if sys.platform != "darwin":
-        raise CloudCoworkError("Automatic cloud Cowork sync currently supports macOS Claude Desktop. "
+        raise CloudCoworkError("Automatic cloud Cowork sync supports macOS and Windows Claude Desktop. "
                                "On other platforms, import a Claude data export ZIP on the setup page.")
     for args in (
         ["/usr/bin/security", "find-generic-password", "-w", "-s", "Claude Safe Storage", "-a", "Claude"],
@@ -263,43 +499,73 @@ def _keychain_password():
     )
 
 
-def read_desktop_cookies(db_path=None, password_fn=None, now_micros=None):
-    """Read current claude.ai cookies from Claude Desktop's SQLite store."""
-    src = Path(db_path) if db_path else cookie_db_path()
+def _query_cookie_rows(db_file, immutable=False):
+    uri = db_file.resolve().as_uri() + ("?mode=ro&immutable=1" if immutable else "?mode=ro")
+    conn = sqlite3.connect(uri, uri=True)
+    try:
+        placeholders = ", ".join("?" for _ in COOKIE_NAMES)
+        return conn.execute(
+            "SELECT host_key, name, value, encrypted_value, expires_utc FROM cookies "
+            "WHERE host_key LIKE '%claude.ai%' AND name IN (" + placeholders + ") "
+            "ORDER BY last_access_utc DESC",
+            COOKIE_NAMES,
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def read_desktop_cookies(db_path=None, password_fn=None, now_micros=None, platform=None, dpapi_fn=None):
+    """Read current claude.ai cookies from Claude Desktop's SQLite store (macOS & Windows)."""
+    plat = platform or sys.platform
+    src = Path(db_path) if db_path else cookie_db_path(platform=plat)
     if not src or not src.is_file():
-        raise CloudCoworkError("Claude Desktop cookie database was not found. Sign in to Claude Desktop on macOS first.")
+        raise CloudCoworkError("Claude Desktop cookie database was not found. Sign in to Claude Desktop first.")
     tmp_dir = Path(tempfile.mkdtemp(prefix="si-claude-cookies-"))
     try:
-        os.chmod(str(tmp_dir), 0o700)
-        dst = tmp_dir / "Cookies"
-        shutil.copy2(str(src), str(dst))
-        for suffix in ("-wal", "-shm"):
-            side = Path(str(src) + suffix)
-            if side.is_file():
-                try:
-                    shutil.copy2(str(side), str(tmp_dir / ("Cookies" + suffix)))
-                except OSError:
-                    pass
-        conn = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(str(dst)), uri=True)
         try:
-            placeholders = ", ".join("?" for _ in COOKIE_NAMES)
-            rows = conn.execute(
-                "SELECT host_key, name, value, encrypted_value, expires_utc FROM cookies "
-                "WHERE host_key LIKE '%claude.ai%' AND name IN (" + placeholders + ") "
-                "ORDER BY last_access_utc DESC",
-                COOKIE_NAMES,
-            ).fetchall()
+            os.chmod(str(tmp_dir), 0o700)
+        except OSError:
+            pass
+        dst = tmp_dir / "Cookies"
+        try:
+            shutil.copy2(str(src), str(dst))
+            for suffix in ("-wal", "-shm"):
+                side = Path(str(src) + suffix)
+                if side.is_file():
+                    try:
+                        shutil.copy2(str(side), str(tmp_dir / ("Cookies" + suffix)))
+                    except OSError:
+                        pass
+            rows = _query_cookie_rows(dst, immutable=False)
+        except PermissionError:
+            try:
+                rows = _query_cookie_rows(src, immutable=True)
+            except (OSError, sqlite3.Error) as e2:
+                raise CloudCoworkError(
+                    "Claude Desktop currently locks its Cookies file. Quit Claude Desktop briefly and retry, "
+                    "or import a Claude Export data ZIP on the setup page."
+                ) from e2
         except sqlite3.Error as e:
             raise CloudCoworkError("Could not read Claude Desktop cookies: %s" % e) from e
-        finally:
-            conn.close()
     finally:
         shutil.rmtree(str(tmp_dir), ignore_errors=True)
 
     now = _chromium_now_micros() if now_micros is None else now_micros
     current = [r for r in rows if r[4] == 0 or r[4] > now]
     needs_key = any((not r[2]) and bool(r[3]) for r in current)
-    password = (password_fn or _keychain_password)() if needs_key else None
+
+    if plat == "win32":
+        needs_v10_key = any((not r[2]) and bytes(r[3]).startswith((b"v10", b"v11")) for r in current if r[3])
+        master_key = None
+        if needs_v10_key:
+            master_key = password_fn() if password_fn is not None else _windows_master_key(db_path=src, dpapi_fn=dpapi_fn)
+    elif plat == "darwin":
+        password = (password_fn or _keychain_password)() if needs_key else None
+    else:
+        if needs_key and password_fn is None:
+            raise CloudCoworkError("Automatic cloud Cowork sync supports macOS and Windows Claude Desktop. "
+                                   "On other platforms, import a Claude data export ZIP on the setup page.")
+        password = password_fn() if (needs_key and password_fn is not None) else None
 
     cookies = {}
     for host, name, val, enc, _ in current:
@@ -307,8 +573,13 @@ def read_desktop_cookies(db_path=None, password_fn=None, now_micros=None):
             continue
         if val:
             plain = val
-        elif enc and password is not None:
-            plain = decrypt_chromium_cookie(host, bytes(enc), password)
+        elif enc:
+            if plat == "win32":
+                plain = decrypt_windows_cookie(host, bytes(enc), master_key, dpapi_fn=dpapi_fn)
+            elif password is not None:
+                plain = decrypt_chromium_cookie(host, bytes(enc), password)
+            else:
+                continue
         else:
             continue
         cookies[name] = _validate_cookie_value(name, plain)
@@ -425,15 +696,31 @@ def _find_uv():
     found = shutil.which("uv")
     if found:
         return found
-    for cand in (
-        Path("~/.local/bin/uv").expanduser(),
-        Path("~/.cargo/bin/uv").expanduser(),
-        Path("/opt/homebrew/bin/uv"),
-        Path("/usr/local/bin/uv"),
-    ):
-        if cand.is_file() and os.access(str(cand), os.X_OK):
+    if sys.platform == "win32":
+        local_appdata = os.environ.get("LOCALAPPDATA") or str(Path("~/AppData/Local").expanduser())
+        cands = (
+            Path("~/.local/bin/uv.exe").expanduser(),
+            Path("~/.cargo/bin/uv.exe").expanduser(),
+            Path(local_appdata) / "Programs" / "uv" / "uv.exe",
+            Path(local_appdata) / "Microsoft" / "WinGet" / "Links" / "uv.exe",
+        )
+    else:
+        cands = (
+            Path("~/.local/bin/uv").expanduser(),
+            Path("~/.cargo/bin/uv").expanduser(),
+            Path("/opt/homebrew/bin/uv"),
+            Path("/usr/local/bin/uv"),
+        )
+    for cand in cands:
+        if cand.is_file() and (sys.platform == "win32" or os.access(str(cand), os.X_OK)):
             return str(cand)
     return None
+
+
+def _subprocess_win_kwargs():
+    if os.name == "nt":
+        return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    return {}
 
 
 def _parse_curl_http_response(raw_bytes):
@@ -484,10 +771,11 @@ def _raise_http_error(url, status, headers, body, transport_name):
             "claude.ai rejected the Desktop session (HTTP 401). Sign in again in Claude Desktop and retry."
         )
     if status == 403 and cf_mitigated:
+        pip_cmd = "pip install --user curl-cffi" if sys.platform == "win32" else "pip3 install --user curl-cffi"
         raise CloudCoworkError(
             "Cloudflare challenged the request to claude.ai (HTTP 403 via %s). "
-            "Install uv (https://docs.astral.sh/uv/) or run `pip3 install --user curl-cffi` so cloud sync "
-            "uses a Chrome TLS profile, or import a Claude Export data ZIP on the setup page." % transport_name
+            "Install uv (https://docs.astral.sh/uv/) or run `%s` so cloud sync "
+            "uses a Chrome TLS profile, or import a Claude Export data ZIP on the setup page." % (transport_name, pip_cmd)
         )
     if status == 403:
         msg = _safe_server_message(headers, body)
@@ -521,13 +809,17 @@ class _BrowserTransport:
 
         uv_bin = _find_uv()
         if uv_bin:
+            py_cmd = "python" if sys.platform == "win32" else "python3"
             try:
                 proc = subprocess.Popen(
-                    [uv_bin, "run", "--quiet", "--with", "curl-cffi", "python3", "-u", "-c", _UV_WORKER_CODE],
+                    [uv_bin, "run", "--quiet", "--with", "curl-cffi", py_cmd, "-u", "-c", _UV_WORKER_CODE],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    **_subprocess_win_kwargs(),
                 )
                 self._uv_proc = proc
                 self.name = "uv+curl_cffi"
@@ -539,7 +831,7 @@ class _BrowserTransport:
             self.name = "macos-nsurlsession"
             return
 
-        if os.path.isfile("/usr/bin/curl") or shutil.which("curl"):
+        if os.path.isfile("/usr/bin/curl") or shutil.which("curl.exe") or shutil.which("curl"):
             self.name = "curl"
         else:
             self.name = "urllib"
@@ -604,7 +896,7 @@ class _BrowserTransport:
         return int(res["status"]), dict(res.get("headers") or {}), str(res.get("body") or "")
 
     def _raw_get_curl(self, url, headers, cookie_header, timeout):
-        curl_bin = "/usr/bin/curl" if os.path.isfile("/usr/bin/curl") else shutil.which("curl")
+        curl_bin = "/usr/bin/curl" if os.path.isfile("/usr/bin/curl") else (shutil.which("curl.exe") or shutil.which("curl"))
         if not curl_bin:
             return self._raw_get_urllib(url, headers, cookie_header, timeout)
         lines = [
@@ -626,6 +918,7 @@ class _BrowserTransport:
             input=("\n".join(lines) + "\n").encode("utf-8"),
             capture_output=True,
             timeout=timeout + 5,
+            **_subprocess_win_kwargs(),
         )
         if proc.returncode != 0:
             err = proc.stderr.decode("utf-8", errors="replace").strip()
@@ -1051,7 +1344,7 @@ def import_export_path(path):
 
 
 def status():
-    """Fast, prompt-free status check (never triggers a macOS Keychain prompt)."""
+    """Fast, prompt-free status check (never triggers a macOS Keychain or DPAPI prompt)."""
     db = cookie_db_path()
     files = cached_files()
     return {
@@ -1060,5 +1353,5 @@ def status():
         "desktop_cookies_path": str(db) if db else None,
         "cached_sessions": len(files),
         "cache_dir": str(cache_dir()),
-        "auto_sync_supported": sys.platform == "darwin" and bool(db),
+        "auto_sync_supported": sys.platform in ("darwin", "win32") and bool(db),
     }

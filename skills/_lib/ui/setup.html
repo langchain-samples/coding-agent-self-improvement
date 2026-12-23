@@ -143,7 +143,7 @@ function renderStatus(st) {
   }
   const syncBtn = document.getElementById("sync-cloud");
   if (st.cowork_cloud && !st.cowork_cloud.auto_sync_supported) {
-    syncBtn.title = "Automatic sync uses signed-in Claude Desktop on macOS; use Import on other systems.";
+    syncBtn.title = "Automatic sync uses signed-in Claude Desktop on macOS or Windows; use Import on other systems.";
   }
 }
 

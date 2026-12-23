@@ -30,12 +30,22 @@ SUPPORTED_PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 def _run_si(args, timeout=600):
     """Run si.py in a subprocess so child stdout never touches MCP's JSON-RPC stream."""
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    kw = {}
+    if os.name == "nt":
+        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     proc = subprocess.run(
         [sys.executable, str(SI)] + [str(a) for a in args],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
         timeout=timeout,
+        **kw,
     )
     out = (proc.stdout or "").strip()
     err = (proc.stderr or "").strip()
@@ -336,7 +346,7 @@ TOOLS = [
     },
     {
         "name": "si_sync_cloud_cowork",
-        "description": "Pull cloud Cowork conversations from the signed-in Claude Desktop app (macOS) into the local cache for raven-1 analysis, or import a Claude Export data ZIP / conversations.json.",
+        "description": "Pull cloud Cowork conversations from the signed-in Claude Desktop app (macOS & Windows) into the local cache for raven-1 analysis, or import a Claude Export data ZIP / conversations.json.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -533,6 +543,16 @@ def handle_message(msg):
 def serve_stdio(stdin=None, stdout=None):
     inp = stdin or sys.stdin
     out = stdout or sys.stdout
+    if stdin is None and hasattr(inp, "reconfigure"):
+        try:
+            inp.reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            pass
+    if stdout is None and hasattr(out, "reconfigure"):
+        try:
+            out.reconfigure(encoding="utf-8")
+        except (OSError, ValueError):
+            pass
     for raw in inp:
         line = raw.strip()
         if not line:

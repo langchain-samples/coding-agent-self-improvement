@@ -4,7 +4,11 @@
       "command": "python3",
       "args": [
         "${CLAUDE_PLUGIN_ROOT}/skills/_lib/mcp_server.py"
-      ]
+      ],
+      "env": {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8"
+      }
     }
   }
 }
