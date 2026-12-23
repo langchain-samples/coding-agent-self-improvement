@@ -341,6 +341,12 @@ class ServerTest(unittest.TestCase):
 
     def test_setup_import_endpoint(self):
         import base64
+        # Arbitrary filesystem paths over HTTP must be rejected
+        status, res = self.request("POST", "/api/setup/import", {"path": "/etc/passwd"},
+                                   headers={"X-Token": self.token})
+        self.assertEqual(status, 400)
+        self.assertFalse(res["ok"])
+
         convs = [{"uuid": "c1", "name": "Imported chat", "created_at": "2026-12-01T10:00:00Z",
                   "chat_messages": [{"sender": "human", "text": "hello"}, {"sender": "assistant", "text": "hi"}]}]
         b64 = base64.b64encode(json.dumps(convs).encode()).decode("ascii")

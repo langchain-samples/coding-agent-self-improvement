@@ -634,10 +634,13 @@ def _parse_export_conversations(raw_bytes):
         raise CloudCoworkError("Export file exceeds %d MB limit." % (MAX_IMPORT_BYTES // (1024 * 1024)))
     if zipfile.is_zipfile(io.BytesIO(raw_bytes)):
         with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
-            names = [n for n in zf.namelist() if n.endswith("conversations.json") and not n.startswith("__MACOSX/")]
-            if not names:
+            infos = [i for i in zf.infolist()
+                     if i.filename.endswith("conversations.json") and not i.filename.startswith("__MACOSX/")]
+            if not infos:
                 raise CloudCoworkError("ZIP archive does not contain conversations.json.")
-            data = zf.read(names[0])
+            if infos[0].file_size > MAX_IMPORT_BYTES:
+                raise CloudCoworkError("conversations.json exceeds %d MB limit." % (MAX_IMPORT_BYTES // (1024 * 1024)))
+            data = zf.read(infos[0])
     else:
         data = raw_bytes
     try:

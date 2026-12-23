@@ -90,13 +90,11 @@ def handle_setup_action(action, payload):
         return 200, {"ok": True, "message": msg, "result": res, "status": setup_status()}
     if action == "import":
         try:
-            if isinstance(payload.get("path"), str) and payload["path"].strip():
-                res = cowork_cloud.import_export_path(payload["path"].strip())
-            elif isinstance(payload.get("data_base64"), str) and payload["data_base64"].strip():
-                raw = base64.b64decode(payload["data_base64"].encode("ascii"), validate=True)
-                res = cowork_cloud.import_export_bytes(raw)
-            else:
+            raw_b64 = payload.get("data_base64")
+            if not isinstance(raw_b64, str) or not raw_b64.strip():
                 return 400, {"ok": False, "message": "Provide a Claude export file (.zip or conversations.json)."}
+            raw = base64.b64decode(raw_b64.encode("ascii"), validate=True)
+            res = cowork_cloud.import_export_bytes(raw)
         except (ValueError, cowork_cloud.CloudCoworkError) as e:
             return 400, {"ok": False, "message": str(e), "status": setup_status()}
         msg = "Imported %d conversation(s) (%d skipped, %d total cached)." % (
