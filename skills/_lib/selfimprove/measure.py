@@ -46,16 +46,31 @@ def compute():
     cfg = config.load()
     ws = ledger.weaknesses()
     ids = {w["id"] for w in ws}
-    recs = ledger.raven_records("measure")
-    cache = ledger.remember_sessions(recs)
-    per = {wid: {} for wid in ids}
-    for r in recs:
-        k = ledger.session_key(r["_source"], r["session"])
-        facts = cache.get(k, {})
-        start = sources.iso_to_dt(facts.get("start")) or sources.iso_to_dt(facts.get("end"))
-        for qid, v in r["answers"].items():
-            if qid in per and "noul" in v:
-                per[qid][k] = {"start": start, "flagged": v["noul"] > 0.5, "file": r.get("file") or facts.get("file")}
+    combined_recs = ledger.raven_records("combined")
+    measure_recs = ledger.raven_records("measure")
+    cache = ledger.remember_sessions(combined_recs + measure_recs)
+
+    def _collect(recs):
+        acc = {wid: {} for wid in ids}
+        for r in recs:
+            k = ledger.session_key(r["_source"], r["session"])
+            facts = cache.get(k, {})
+            start = sources.iso_to_dt(facts.get("start")) or sources.iso_to_dt(facts.get("end"))
+            f = r.get("file") or facts.get("file")
+            for qid, v in r["answers"].items():
+                if qid in acc and "noul" in v:
+                    flagged = v["noul"] > 0.5
+                    prev = acc[qid].get(k)
+                    if prev:
+                        prev["flagged"] = prev["flagged"] or flagged
+                    else:
+                        acc[qid][k] = {"start": start, "flagged": flagged, "file": f}
+        return acc
+
+    per = _collect(combined_recs)
+    # Dedicated measure passes override combined passes for the same (weakness, session)
+    for wid, rows_by_sess in _collect(measure_recs).items():
+        per[wid].update(rows_by_sess)
     metas = {m["slug"]: m for m in skillstore.all_meta()}
     loaded_cache = ledger.read_json("loaded-cache.json", {})
     out = {}

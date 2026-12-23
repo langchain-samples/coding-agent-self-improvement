@@ -25,8 +25,10 @@ yes before uploading, work from tool/script output, and never install without ap
    missing, call `si_open_setup`. If there has never been a study, run `study-conversations` instead.
 2. **Dry run, then ask.** Call `si_scan(dry_run=True)` (or `si scan --host <you> --dry-run`). Only
    new or changed sessions (including newly synced cloud Cowork sessions) upload, and every active
-   weakness's question is also asked on sessions that do not have an answer yet. State the count and
-   size once and ask to go ahead. After the user agrees, run the same command with `yes=true` / `--yes`.
+   weakness's question is also asked on sessions that do not have an answer yet (brand-new sessions
+   combine detect + up to 4 weaknesses into a single pass). State the count and size once and ask to
+   go ahead. After the user agrees, run the same command with `yes=true` / `--yes`. If `si_scan`
+   returns a running `job_id`, poll `si_scan_status(job_id=..., wait_seconds=30)` until it completes.
 3. **New evidence.** Call `si_pack` (`si pack`), then follow `<skill-dir>/../_lib/references/loop.md`.
    Assign to existing weaknesses first. Draft a skill for an "observed" weakness that has now reached
    the session threshold.

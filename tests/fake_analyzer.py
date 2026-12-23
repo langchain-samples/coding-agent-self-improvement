@@ -36,10 +36,30 @@ def main():
     ap.add_argument("--since")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--turns", type=int)
+    ap.add_argument("--concurrency", type=int, default=4)
+    ap.add_argument("--no-thinking", action="store_true")
     ap.add_argument("--exclude", action="append", default=[])
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--yes", action="store_true")
     a = ap.parse_args()
+
+    sleep_ms = int(os.environ.get("FAKE_SLEEP_MS") or "0")
+    if sleep_ms > 0 and not a.dry_run:
+        import time
+        time.sleep(sleep_ms / 1000.0)
+    log_path = os.environ.get("FAKE_INVOCATIONS_LOG")
+    if log_path:
+        with open(log_path, "a", encoding="utf-8") as lf:
+            lf.write(json.dumps({
+                "source": a.source,
+                "questions": sorted(load_questions(a.questions).keys()),
+                "out": a.out,
+                "turns": a.turns,
+                "concurrency": a.concurrency,
+                "no_thinking": a.no_thinking,
+                "paths": a.paths,
+                "dry_run": a.dry_run,
+            }) + "\n")
 
     questions = load_questions(a.questions)
     pat = "rollout-*.jsonl" if a.source == "codex" else "*.jsonl"

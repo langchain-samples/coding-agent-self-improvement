@@ -27,6 +27,10 @@ DEFAULTS = {
     "min_sessions_for_skill": 2,   # a weakness seen in fewer sessions stays "observed"
     "min_after_sessions": 10,      # sessions needed after install before a verdict
     "improving_drop": 0.3,         # relative drop in rate that counts as "working"
+    "scan_concurrency": 8,         # concurrent raven-1 requests per analyzer run
+    "large_session_mb": 5.0,       # sessions larger than this run second, chunked by --turns
+    "large_session_turns": 10,     # turns per segment for oversized sessions
+    "no_thinking": False,          # pass --no-thinking to shrink reasoning-heavy transcripts
 }
 
 
