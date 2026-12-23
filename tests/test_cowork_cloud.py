@@ -214,6 +214,36 @@ class CoworkCloudTest(unittest.TestCase):
         self.assertEqual([r["type"] for r in recs], ["user", "assistant"])
         self.assertEqual(len(recs[1]["message"]["content"]), 3)
 
+    def test_05_client_metadata_and_http_error_diagnostics(self):
+        html = '<div data-version="1.2.3" data-git-hash="abc1234" data-build-timestamp="2026-12-20T00:00:00Z"></div>'
+        meta = cowork_cloud._extract_client_metadata(html)
+        self.assertEqual(meta, {
+            "anthropic-client-version": "1.2.3",
+            "anthropic-client-sha": "abc1234",
+            "anthropic-client-build": "2026-12-20T00:00:00Z",
+        })
+        self.assertEqual(cowork_cloud._extract_client_metadata("<div>incomplete</div>"), {})
+
+        raw = b"HTTP/2 403 \r\nCF-Mitigated: challenge\r\nContent-Type: text/html\r\n\r\n<html>Just a moment...</html>"
+        st, hdrs, body = cowork_cloud._parse_curl_http_response(raw)
+        self.assertEqual(st, 403)
+        self.assertEqual(hdrs["cf-mitigated"], "challenge")
+        with self.assertRaises(cowork_cloud.CloudCoworkError) as cm:
+            cowork_cloud._raise_http_error("https://claude.ai/v1/code/sessions", st, hdrs, body, "curl")
+        self.assertIn("Cloudflare challenged", str(cm.exception))
+        self.assertIn("curl-cffi", str(cm.exception))
+
+        with self.assertRaises(cowork_cloud.CloudCoworkError) as cm2:
+            cowork_cloud._raise_http_error(
+                "https://claude.ai/v1/code/sessions",
+                403,
+                {"content-type": "application/json; charset=utf-8"},
+                json.dumps({"error": {"message": "Permission denied for org"}}),
+                "uv+curl_cffi",
+            )
+        self.assertIn("Permission denied for org", str(cm2.exception))
+        self.assertNotIn("Cloudflare challenged", str(cm2.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
