@@ -152,16 +152,45 @@ def new_draft(slug, weakness_id, from_installed=True):
     return draft
 
 
+RESERVED_NAME_WORDS = ("claude", "anthropic")
+UNQUOTED_YAML_SPECIAL = re.compile(r"(^[-?:,\[\]{}#&*!|>'\"%@`])|(: )|( #)")
+
+
+def _raw_frontmatter(text):
+    m = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.S)
+    if not m:
+        return {}
+    out = {}
+    for line in m.group(1).splitlines():
+        if ":" in line and not line.startswith(" "):
+            k, v = line.split(":", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
 def validate_draft(meta, draft):
     text = skill_text(draft)
     if not text:
         return "the draft has no SKILL.md"
     fm = frontmatter(text)
+    raw_fm = _raw_frontmatter(text)
     if fm.get("name") != meta["name"]:
         return "frontmatter name must be '%s' (found %r)" % (meta["name"], fm.get("name"))
+    for word in RESERVED_NAME_WORDS:
+        if word in meta["name"]:
+            return "skill name cannot contain reserved word %r (rejected by claude.ai/Cowork)" % word
     desc = fm.get("description", "")
     if not desc or desc.startswith("TODO"):
         return "frontmatter needs a real description"
+    if len(desc) > 1024:
+        return "frontmatter description exceeds 1024 characters"
+    if "<" in desc or ">" in desc:
+        return "frontmatter description cannot contain '<' or '>' (rejected by claude.ai/Cowork)"
+    raw_desc = raw_fm.get("description", "")
+    if raw_desc and not ((raw_desc.startswith('"') and raw_desc.endswith('"'))
+                         or (raw_desc.startswith("'") and raw_desc.endswith("'"))):
+        if UNQUOTED_YAML_SPECIAL.search(raw_desc):
+            return "frontmatter description contains YAML characters (such as ': ') and must be quoted"
     if "TODO" in text:
         return "the draft still contains TODO placeholders"
     return None
@@ -436,8 +465,8 @@ def approve(slug, note="", force=False):
         raise SystemExit("Cannot approve: %s" % err)
     cfg = config.load()
     paths = installed_paths(meta, cfg)
-    if not paths and not in_account(meta):
-        raise SystemExit("No install target found (no ~/.claude or Codex home). Check config.json targets.")
+    if not paths and not in_account(meta) and not cowork_folder(cfg):
+        raise SystemExit("No install target found (no ~/.claude, Codex home, or cowork_folder). Check config.json.")
     taken = [p for p in paths.values() if Path(p).exists() and not (Path(p) / config.MARKER).is_file()]
     if taken:  # check every target before copying anything, so a failure never leaves a half install
         raise SystemExit("%s already exists and was not installed by this plugin. Pick another slug." % taken[0])
@@ -529,8 +558,8 @@ def _sync_one(meta):
     paths = {t: Path(p) for t, p in (meta.get("targets") or {}).items()}
     hashes = {t: dir_hash(p) for t, p in paths.items()}
     present = {t: h for t, h in hashes.items() if h}
-    if not present and in_account(meta):
-        return None  # lives in the Claude account (and maybe nowhere local): nothing to compare
+    if not present and (in_account(meta) or not paths):
+        return None  # lives in the Claude account or Cowork folder only: nothing local to compare
     if not present:
         meta["status"] = "retired"
         meta["retired_at"] = ledger.now()

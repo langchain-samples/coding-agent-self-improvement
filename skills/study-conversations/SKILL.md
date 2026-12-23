@@ -1,53 +1,68 @@
 ---
 name: study-conversations
-description: First full pass over the user's local coding-agent sessions (Claude Code, Codex, Cowork). Uses LangChain's raven-1 to find where the user had to steer the agent, groups that into weaknesses, and drafts skills for the user to approve. Uploads transcripts to OpenRouter and LangChain.
+description: First full pass over the user's coding-agent sessions (Claude Code, Codex, local and cloud Cowork). Uses LangChain's raven-1 to find where the user had to steer the agent, groups that into weaknesses, and drafts skills for the user to approve. Uploads transcripts to OpenRouter and LangChain.
 disable-model-invocation: true
 ---
 
 # Study conversations
 
-Find where the user had to steer their coding agent, name the recurring weaknesses, and draft a skill
-for each one. Every weakness also gets a question, so later runs can measure whether the skill worked.
+Find where the user had to steer their agent across Claude Code, Codex, and Cowork (local and cloud),
+name the recurring weaknesses, and draft a skill for each one. Every weakness also gets a question,
+so later runs can measure whether the skill worked.
 
-`si` means `python3 <skill-dir>/../_lib/si.py`, where `<skill-dir>` is **the folder containing this
-SKILL.md**. Commands run from the user's working directory, so always use the full path. Pass
-`--host claude-code` or `--host codex` (whichever agent you are) wherever a command takes `--host`.
+How to run commands:
+- **In Claude Cowork (or whenever the bundled `self-improvement` MCP tools are available):** use the
+  MCP tools (`si_doctor`, `si_open_setup`, `si_sync_cloud_cowork`, `si_scan`, `si_pack`, `si_status`,
+  `si_weakness`, `si_draft_skill`, `si_manage_skill`, `si_open_ui`). They run locally on the user's
+  computer, so they can read local and cloud Cowork transcripts and reach `openrouter.ai`.
+- **In Claude Code or Codex terminal (without MCP):** `si` means `python3 <skill-dir>/../_lib/si.py`,
+  where `<skill-dir>` is **the folder containing this SKILL.md**. Pass `--host claude-code` or
+  `--host codex`.
 
 ## Hard rules
 
-- **Never ask for the OpenRouter key in chat.** The chat is written to the transcripts this tool
-  uploads. If `si doctor` says `OPENROUTER_API_KEY` is unset, tell the user to run
-  `export OPENROUTER_API_KEY=...` in their own terminal, outside this agent, with a key they can
-  revoke, then restart the agent from that terminal.
-- **Explain the upload once, then get a yes.** `scan` refuses to upload without `--yes`. Pass `--yes`
-  only after the user agreed to that scope.
+- **Never ask for the OpenRouter key in chat.** The chat is written to transcripts this tool uploads.
+  If `si_doctor` / `si doctor` says the OpenRouter key is missing:
+  - Call `si_open_setup` (or run `si setup`) to open the private `127.0.0.1` setup page in the user's
+    browser, where they can paste their key into a password box (saved to
+    `~/.coding-agent-self-improvement/openrouter.key` with `0600` permissions). Ask them to reply once
+    saved, then continue.
+  - Or they can set `export OPENROUTER_API_KEY=...` in their own terminal outside the agent.
+- **Explain the upload once, then get a yes.** `scan` refuses to upload without `yes=true` / `--yes`.
+  Pass `yes=true` / `--yes` only after the user agreed to that scope.
 - **The running session is excluded automatically** when its source is scanned. Do not try to include it.
-- **Work from the script output.** Do not read transcripts yourself or paste them back.
+- **Work from the tool/script output.** Do not read transcripts yourself or paste them back.
 - **Nothing is installed without the user's approval.** See the review step.
-- **Inside Cowork**, the sandbox usually cannot reach openrouter.ai or the transcript folders. Say so
-  and suggest running this from Claude Code or Codex on the same computer instead.
+- **If running inside Cowork without the `self-improvement` MCP tools:** the sandbox cannot reach
+  `openrouter.ai` or host transcripts. Ask the user to enable the plugin's `self-improvement` local
+  MCP server in Claude Desktop, or run `/study-conversations` from Claude Code / Codex on the same Mac.
 
 ## Steps
 
-1. **Check.** `si doctor --host <you>`. Relay anything it warns about. In particular, Claude Code deletes
-   transcripts after 30 days by default (`cleanupPeriodDays`), so the first study only sees that
-   window. Mention it once.
-2. **Dry run.** `si scan --host <you> --dry-run`. Add `--sources` to narrow it, or `--since 30d`. It
-   sends nothing and lists sessions, sizes and requests per source.
+1. **Check.** Call `si_doctor` (or `si doctor --host <you>`). Relay anything it warns about. If the
+   OpenRouter key is missing, call `si_open_setup` (or `si setup`) right away so the user can paste
+   their key in the browser and come back. Mention once if Claude Code's `cleanupPeriodDays` is 30.
+2. **Dry run (including cloud Cowork).** Call `si_scan(dry_run=True)` (or `si scan --host <you> --dry-run`).
+   On macOS with Claude Desktop signed in, this automatically syncs cloud Cowork sessions
+   (`cowork-cloud`) alongside local `cowork`, `claude-code`, and `codex` transcripts. Add `sources`
+   or `since="30d"` to narrow it. It uploads nothing and lists sessions, sizes, and requests per source.
+   If no cloud Cowork sessions were found (for example on non-macOS), mention they can import a Claude
+   `Export data` ZIP on the setup page (`si_open_setup`).
 3. **Ask once.** Tell the user, in one message: how many sessions and how many MB from which sources;
    that prompts, file contents and tool output go to OpenRouter and LangChain's raven-1 service (US);
    that common secrets are redacted, but that is a safety net, not a guarantee; and the cost (free
    until 2027-01-01, then about $0.00075 per request plus $0.0025 per million input tokens; one
    request per session, plus one per 10 weaknesses). Ask whether to go ahead, and offer a small
    first batch.
-4. **Small batch first.** `si scan --host <you> --limit 5 --yes`. Read `si pack`. If the flags look
-   like misfires, say so. Then run the full scan with the same scope and `--yes`. Sessions already
-   answered are not uploaded again.
+4. **Small batch first.** Call `si_scan(yes=True, limit=5)` (or `si scan --host <you> --limit 5 --yes`).
+   Read `si_pack` (`si pack`). If the flags look like misfires, say so. Then run the full scan with
+   the same scope and `yes=true` / `--yes`. Sessions already answered are not uploaded again.
 5. **Group, question, draft, review.** Follow `<skill-dir>/../_lib/references/loop.md`.
 6. **Wrap up.** Give a short summary: sessions studied, weaknesses found, drafts approved or pending,
-   and any instructions-file lines you proposed. Name approved skills that are not in the user's Claude
-   account yet (`si skills`): Cowork can't use them until the user says "sync my learned skills" in Cowork
-   (or, as a fallback, runs `si add-to-claude <slug>` and uploads the file).
+   and any instructions-file lines you proposed. If running in Cowork, propose any newly approved skills
+   directly to the user's Claude account (see `sync-learned-skills`); otherwise name approved skills
+   not yet in their Claude account (`si_status(view="skills")` / `si skills`) and mention saying
+   "sync my learned skills" in Cowork.
    Offer `/show-me-what-you-learned` (`$show-me-what-you-learned` in Codex).
    Mention that `/update-skills` repeats this on new sessions and measures the installed skills.
 

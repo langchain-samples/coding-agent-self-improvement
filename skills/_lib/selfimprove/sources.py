@@ -1,12 +1,14 @@
-"""Where each agent keeps its local transcripts, and small facts about each session.
+"""Where each agent keeps its transcripts, and small facts about each session.
 
-claude-code  ~/.claude/projects/<project>/<session>.jsonl
-codex        ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl
-cowork       <Claude app data>/local-agent-mode-sessions/**/.claude/projects/**/<session>.jsonl
-             (same format as Claude Code; titles come from the sibling local_<id>.json files)
+claude-code   ~/.claude/projects/<project>/<session>.jsonl
+codex         ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl
+cowork        <Claude app data>/local-agent-mode-sessions/**/.claude/projects/**/<session>.jsonl
+              (same format as Claude Code; titles come from the sibling local_<id>.json files)
+cowork-cloud  <ledger>/cache/cowork-cloud/**/*.jsonl
+              (cloud Cowork sessions synced from signed-in Claude Desktop or imported from a Claude export)
 
-The vendored analyzer reads claude-code and codex natively. Cowork transcripts are passed to it
-as explicit files with --source claude-code, so Cowork's audit.jsonl logs are never read.
+The vendored analyzer reads claude-code and codex natively. Cowork and cowork-cloud transcripts are
+passed to it as explicit files with --source claude-code, so Cowork's audit.jsonl logs are never read.
 """
 import json
 import os
@@ -15,9 +17,9 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config
+from . import config, cowork_cloud
 
-SOURCES = ("claude-code", "codex", "cowork")
+SOURCES = ("claude-code", "codex", "cowork", "cowork-cloud")
 
 
 def cowork_roots():
@@ -34,6 +36,8 @@ def root(source):
         return config.claude_home() / "projects"
     if source == "codex":
         return config.codex_home() / "sessions"
+    if source == "cowork-cloud":
+        return cowork_cloud.cache_dir()
     roots = cowork_roots()
     return roots[0] if roots else None
 
@@ -45,6 +49,8 @@ def list_files(source):
         for r in cowork_roots():
             files += [f for f in r.rglob("*.jsonl")
                       if ".claude" in f.parts and "projects" in f.parts and "subagents" not in f.parts]
+    elif source == "cowork-cloud":
+        return cowork_cloud.cached_files()
     else:
         r = root(source)
         if not r or not r.is_dir():
@@ -57,6 +63,9 @@ def list_files(source):
 def source_of(path):
     """Which source a transcript path belongs to (the analyzer labels Cowork as claude-code)."""
     p = str(Path(path).expanduser())
+    cloud_root = str(cowork_cloud.cache_dir())
+    if p.startswith(cloud_root + os.sep) or p == cloud_root:
+        return "cowork-cloud"
     for r in cowork_roots():
         if p.startswith(str(r)):
             return "cowork"
@@ -118,6 +127,9 @@ def session_facts(path):
             _TITLES = _cowork_titles()
         facts["title"] = _TITLES.get(path.stem) or None
         facts["project"] = "Cowork"
+    elif src == "cowork-cloud":
+        facts["title"] = cowork_cloud.title_for(path.stem)
+        facts["project"] = "Cowork (cloud)"
     return facts
 
 

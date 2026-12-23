@@ -1,17 +1,21 @@
 # The loop: group → question → draft → review
 
-Shared by `study-conversations`, `update-skills` and `capture`. `si` below means
-`python3 <skill-dir>/../_lib/si.py`, where `<skill-dir>` is the folder containing the SKILL.md you
-were loaded from. Always use the full path.
+Shared by `study-conversations`, `update-skills` and `capture`.
+
+How to call the plugin tools:
+- **When the `self-improvement` MCP tools are available** (for example in Claude Cowork): call
+  `si_pack`, `si_weakness`, `si_draft_skill`, `si_manage_skill`, and `si_status`.
+- **Otherwise** (Claude Code / Codex terminal): `si` means `python3 <skill-dir>/../_lib/si.py`,
+  where `<skill-dir>` is the folder containing the SKILL.md you were loaded from. Always use the full path.
 
 raven-1 has already answered fixed questions and quoted evidence. Your job is the part it cannot do:
 name the weaknesses, write a question for each, and write the skills.
 
 ## 1. Read the evidence
 
-`si pack` (add `--session <id-prefix>` for one session). It prints unassigned signals, each with an
-id, the question that flagged it, source, project or title, date, and quotes with their transcript
-line, followed by the weaknesses that already exist.
+`si_pack` (or `si pack`, adding `--session <id-prefix>` for one session). It prints unassigned signals,
+each with an id, the question that flagged it, source, project or title, date, and quotes with their
+transcript line, followed by the weaknesses that already exist.
 
 Work only from this output. Do not open transcripts and echo them back. Read every quote before you
 rely on it: a quote is the passage raven-1 pointed to and may not support the flag. A flag with no
@@ -23,12 +27,14 @@ A weakness is one recurring, fixable behavior of the agent, e.g. "claims tests p
 them" or "edits generated files instead of the source". Not a weakness: one bad session, a missing
 fact about a single task, or the user changing their mind.
 
-- First try to fit each signal to an **existing** weakness: `si assign W-00N <sig> ...`.
+- First try to fit each signal to an **existing** weakness: `si_weakness(action="assign", id="W-00N", signals=[...])`
+  (or `si assign W-00N <sig> ...`).
 - Group the rest by the behavior the quotes show, not by which question flagged them. One weakness
   usually collects signals from several questions.
-- Signals that are noise (misfires, the user's own mistake, one-off context): `si dismiss <sig> ...`.
-- For a new weakness, write a spec file in a temp directory (never in a repo) and run
-  `si weakness add --file <spec.json>`:
+- Signals that are noise (misfires, the user's own mistake, one-off context):
+  `si_weakness(action="dismiss", signals=[...])` (or `si dismiss <sig> ...`).
+- For a new weakness, pass the spec object to `si_weakness(action="add", spec=...)` (or write a spec
+  file in a temp directory — never in a repo — and run `si weakness add --file <spec.json>`):
 
   ```json
   {"title": "Claims success without running the tests",
@@ -55,38 +61,45 @@ before adding them, unless they already told you to go ahead.
 
 ## 4. Draft the skill
 
-1. `si draft W-00N <slug>` prints the staging folder and the SKILL.md path. The slug is short and
-   lowercase with hyphens; the installed name is `learned-<slug>`.
+1. Start the draft with `si_draft_skill(action="draft", weakness="W-00N", slug="<slug>")` (or
+   `si draft W-00N <slug>`). The slug is short and lowercase with hyphens (no `claude` or `anthropic`);
+   the installed name is `learned-<slug>`.
    - For a weakness that already has a skill, use that skill's slug. The draft starts from the
      **currently installed text**, which may include the user's own edits. Keep every line the user
-     wrote unless the user agrees to change it. `si show <slug>` shows the version history and who
-     wrote each version.
+     wrote unless the user agrees to change it. `si_draft_skill(action="show", slug="<slug>")` (or
+     `si show <slug>`) shows the version history and who wrote each version.
    - If `draft` refuses because the skill is locked, stop: the user locked it so you would not
      change it. Mention what you found instead.
-2. Write the SKILL.md at that path. Read `<skill-dir>/../_lib/references/writing-skills.md` first.
-3. `si stage <slug> --note "<why, in one line>"`. It checks the frontmatter. Fix what it reports.
+2. Read `<skill-dir>/../_lib/references/writing-skills.md`, then write and stage the `SKILL.md`:
+   - Via MCP: `si_draft_skill(action="write_and_stage", weakness="W-00N", slug="<slug>", content="...", note="<why>")`.
+   - Via CLI: write `SKILL.md` at the printed path, then run `si stage <slug> --note "<why, in one line>"`.
+   - Validation checks claude.ai/Cowork rules (frontmatter `name`, single-line quoted `description` if it
+     contains `: `, no `<` or `>`, no reserved words). Fix anything it reports.
 
 ## 5. Review with the user
 
 Nothing is installed without the user's explicit approval.
 
 For each staged draft, show: the weakness, two or three evidence quotes with their locations, and
-`si diff <slug>`. Then tell the user they can:
+`si_draft_skill(action="diff", slug="<slug>")` (or `si diff <slug>`). Then tell the user they can:
 
 - **approve** it as is, or
 - **edit** it: by telling you the change, or by editing the file directly (give the path from
   `si draft`) and then approving, or
 - **reject** it (ask for a reason; it helps the next draft).
 
-Run `si approve <slug>` only after the user says so. If `approve` reports that the skill changed
-since the draft was made, the user edited the installed skill: re-run `si draft` to start from their
-version and redo the change. Use `--force` only if the user explicitly wants their edit replaced.
+Run `si_manage_skill(action="approve", slug="<slug>")` (or `si approve <slug>`) only after the user
+says so. If `approve` reports that the skill changed since the draft was made, the user edited the
+installed skill: re-draft from their version and redo the change. Use `force=true` / `--force` only
+if the user explicitly wants their edit replaced.
 
-After approval, tell the user where it was installed and that they can edit it there at any time;
-the next command keeps their edit as a new version and copies it to the other agent.
-
-Cowork and claude.ai can only use a skill once it is in the user's Claude account. Every approved
-skill is copied to `~/Documents/Claude learned skills`; tell the user to open Cowork and say "sync my
-learned skills" to save it to their account. If they can't use Cowork, fall back to
-`si add-to-claude <slug>`: it shows the upload-ready file, and the user uploads it in the Claude app
-(Customize > Skills > Add > Upload skill). Either way the step is the user's.
+After approval:
+- **In Cowork:** `si_manage_skill(action="approve", ...)` returns the approved `SKILL.md` verbatim.
+  Immediately save/propose it into the user's Claude account using Cowork's available skill tool
+  (`propose_skills`, `save_skill`, or `SendUserFile` — follow `sync-learned-skills/SKILL.md`), and
+  once the user saves it, call `si_manage_skill(action="added", slug="<slug>")`.
+- **In Claude Code / Codex:** tell the user where it was installed and that they can edit it there at
+  any time; the next command keeps their edit as a new version and copies it to the other agent.
+  Every approved skill is also mirrored to `~/Documents/Claude learned skills`; tell the user to open
+  Cowork and say "sync my learned skills" (or fall back to `si add-to-claude <slug>` and Customize >
+  Skills > Add > Upload skill).

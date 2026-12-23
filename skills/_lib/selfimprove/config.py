@@ -8,6 +8,7 @@ LIB = Path(__file__).resolve().parent.parent
 VENDOR_SCRIPT = LIB / "vendor" / "agent-trace-analyzer" / "scripts" / "analyze_traces.py"
 STEERING_QUESTIONS = LIB / "questions" / "steering.json"
 UI_TEMPLATE = LIB / "ui" / "template.html"
+UI_SETUP_TEMPLATE = LIB / "ui" / "setup.html"
 
 MARKER = ".self-improvement.json"  # written into every skill folder this plugin installs
 
@@ -20,6 +21,8 @@ DEFAULTS = {
     # A visible copy of approved skills that Cowork can be given access to (Cowork can't see hidden folders
     # reliably). The sync-learned-skills skill reads it there and saves each skill to the Claude account.
     "cowork_folder": "~/Documents/Claude learned skills",
+    # Automatically sync cloud Cowork sessions from signed-in Claude Desktop on macOS before scans.
+    "cowork_cloud": True,
     "skill_prefix": "learned-",
     "min_sessions_for_skill": 2,   # a weakness seen in fewer sessions stays "observed"
     "min_after_sessions": 10,      # sessions needed after install before a verdict
@@ -90,8 +93,26 @@ def openrouter_key():
 
 def key_problem(key):
     """Why a value cannot be an API key, or None. Checked before anything is sent."""
+    if not key:
+        return "it is empty"
     if any(c.isspace() for c in key) or any(c in key for c in "\"'="):
         return "it contains spaces, quotes or '=' (the clipboard probably held something else)"
     if not key.startswith("sk-or-"):
         return "it does not start with sk-or- like OpenRouter keys do"
     return None
+
+
+def save_openrouter_key(key):
+    """Validate and atomically write `<home>/openrouter.key` with 0600 permissions. Returns Path."""
+    key = (key or "").strip()
+    bad = key_problem(key)
+    if bad:
+        raise ValueError(bad)
+    target = home() / "openrouter.key"
+    tmp = home() / "openrouter.key.tmp"
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(key + "\n")
+    os.chmod(str(tmp), 0o600)
+    os.replace(str(tmp), str(target))
+    return target

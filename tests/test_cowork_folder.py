@@ -155,6 +155,39 @@ class CoworkFolderTest(unittest.TestCase):
                          "a scheduled Cowork task must be able to invoke it")
         self.assertNotIn("allow_implicit_invocation: false", (d / "agents" / "openai.yaml").read_text())
 
+    def test_07_cowork_only_machine_can_approve_without_claude_or_codex_home(self):
+        shutil.rmtree(self.claude)
+        shutil.rmtree(self.codex)
+        self.add_weakness()
+        out = self.si("draft", "W-001", self.slug).stdout
+        draft = Path(out.split("Write the skill to: ")[1].splitlines()[0].strip())
+        draft.write_text(_cli.VALID_SKILL.format(slug=self.slug))
+        self.si("stage", self.slug)
+        self.si("approve", self.slug)
+        self.assertEqual(self.meta(self.slug)["status"], "installed")
+        self.assertTrue((self.folder() / self.name / "SKILL.md").is_file())
+        # Subsequent sync/status must keep it installed (not treat empty targets as deleted)
+        self.si("status")
+        self.assertEqual(self.meta(self.slug)["status"], "installed")
+
+    def test_08_validate_draft_rejects_cowork_forbidden_frontmatter(self):
+        self.add_weakness()
+        out = self.si("draft", "W-001", "claude-helper").stdout
+        draft = Path(out.split("Write the skill to: ")[1].splitlines()[0].strip())
+        draft.write_text(_cli.VALID_SKILL.format(slug="claude-helper"))
+        self.assertIn("reserved word", self.si("stage", "claude-helper", ok=False).stderr)
+
+        out = self.si("draft", "W-001", "bad-desc").stdout
+        draft = Path(out.split("Write the skill to: ")[1].splitlines()[0].strip())
+        draft.write_text("---\nname: learned-bad-desc\ndescription: Use when fixing <tags>.\n---\n\n# Body\n")
+        self.assertIn("'<'", self.si("stage", "bad-desc", ok=False).stderr)
+
+        draft.write_text("---\nname: learned-bad-desc\ndescription: Use when done: tests and lint.\n---\n\n# Body\n")
+        self.assertIn("quoted", self.si("stage", "bad-desc", ok=False).stderr)
+
+        draft.write_text('---\nname: learned-bad-desc\ndescription: "Use when done: tests and lint."\n---\n\n# Body\n')
+        self.si("stage", "bad-desc")
+
 
 if __name__ == "__main__":
     unittest.main()

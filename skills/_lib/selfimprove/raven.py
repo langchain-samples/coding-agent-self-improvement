@@ -56,7 +56,7 @@ def run(source, questions_arg, out, files=None, exclude=None, dry_run=False, yes
         cmd.append("--yes")
     if files is not None:
         cmd += [str(f) for f in files]
-    elif source != "cowork":
+    elif source not in ("cowork", "cowork-cloud"):
         r = sources.root(source)
         if r:
             cmd.append(str(r))

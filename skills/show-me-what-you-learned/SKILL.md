@@ -6,15 +6,16 @@ disable-model-invocation: true
 
 # Show me what you learned
 
-`si` means `python3 <skill-dir>/../_lib/si.py`, where `<skill-dir>` is **the folder containing this
-SKILL.md**. Always use the full path.
+Use the bundled `self-improvement` MCP tools (`si_status`, `si_open_ui`) when available (such as in
+Cowork). Otherwise, `si` means `python3 <skill-dir>/../_lib/si.py`. Always use the full path.
 
-1. `si measure`. It recomputes the before/after numbers from answers already saved. Nothing is uploaded.
-2. `si ui --open`. It starts a private page server on this computer (127.0.0.1 only, behind a
-   random token) and opens the page in the browser. The user can read what was learned and edit
-   skills right on the page: a draft waiting for approval, or an installed skill. Saving an
-   installed skill records it as the user's version and copies it to the other agent; saving a
-   draft keeps it waiting for approval. The server stops itself after 30 idle minutes.
+1. Call `si_status(view="measure")` (or `si measure`). It recomputes the before/after numbers from
+   answers already saved. Nothing is uploaded.
+2. Call `si_open_ui` (or `si ui --open`). It starts a private page server on this computer (127.0.0.1
+   only, behind a random token) and opens the page in the browser. The user can read what was learned
+   and edit skills right on the page: a draft waiting for approval, or an installed skill. Saving an
+   installed skill records it as the user's version and copies it to the other agent; saving a draft
+   keeps it waiting for approval. The server stops itself after 30 idle minutes.
    - If the browser did not open (sandbox, SSH), give the user the `open.html` path it prints.
      The page's private link is inside that file; never print or read the link itself into chat.
    - If it says editing isn't available, it fell back to a read-only file (for example a sandbox

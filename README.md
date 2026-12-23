@@ -38,6 +38,12 @@ Under the hood the skills call one script, `skills/_lib/si.py`. The commands you
 
 ## Install
 
+### Claude Cowork
+
+1. In Claude Desktop (**Cowork**), go to **Customize > Plugins** and add the marketplace `langchain-samples/coding-agent-self-improvement` (or upload the repo zip).
+2. The plugin bundles a local stdlib Python MCP server (`.mcp.json`) so `/study-conversations`, `/update-skills`, `/capture`, and `/show-me-what-you-learned` run directly inside Cowork — including cloud Cowork sessions.
+3. Run `/study-conversations`. If you haven't saved an OpenRouter key yet, Claude opens a private local setup page (`127.0.0.1`) in your browser where you can paste your key safely (never in chat), sync cloud Cowork sessions from your signed-in Claude Desktop account (macOS), or import a Claude `Export data` ZIP.
+
 ### Claude Code
 
 ```
@@ -58,7 +64,10 @@ After you set the OpenRouter key below, start a new Codex session from that same
 
 ## Set up
 
-You need Python 3.8+ (no packages) and an [OpenRouter](https://openrouter.ai/settings/keys) key. Set the key **in your own terminal, outside the agent**:
+You need Python 3.8+ (no packages) and an [OpenRouter](https://openrouter.ai/settings/keys) key. You can enter the key either:
+
+- **In your browser (easiest, works from Cowork):** run `/study-conversations` (or `python3 skills/_lib/si.py setup`) and paste your key into the private local setup page (`127.0.0.1`). It writes `~/.coding-agent-self-improvement/openrouter.key` with `0600` permissions.
+- **Or in your own terminal, outside the agent:**
 
 ```bash
 export OPENROUTER_API_KEY=...
@@ -99,21 +108,22 @@ Everything the plugin learns lives in `~/.coding-agent-self-improvement/` (overr
 |---|---|---|
 | Claude Code | `~/.claude/projects` | Kept 30 days by default |
 | Codex | `~/.codex/sessions` | Current rollout format only |
-| Cowork | Claude app data on the same Mac | Studied from Claude Code or Codex |
+| Cowork (local) | Claude app data on the same machine | `local-agent-mode-sessions` |
+| Cowork (cloud) | Synced from signed-in Claude Desktop (macOS) or imported from a Claude `Export data` ZIP | Cached as Claude Code JSONL under `~/.coding-agent-self-improvement/cache/cowork-cloud/` |
 
-Running the plugin *inside* Cowork is experimental. Cowork's sandbox has a network allowlist, which may block openrouter.ai, and it only sees folders you attach. To include Cowork sessions, run `/study-conversations` from Claude Code or Codex on the same machine.
+Inside Cowork, the bundled local MCP server (`.mcp.json` → `skills/_lib/mcp_server.py`) runs on your computer so `/study-conversations`, `/update-skills`, `/capture`, and `/show-me-what-you-learned` can read local and cloud transcripts and call `raven-1` via OpenRouter directly from Cowork.
 
 ## Using learned skills in Cowork
 
 Cowork has no local skills folder, so a learned skill reaches Cowork (and claude.ai) through your Claude account. Once it's there, your account also syncs it to Claude Code.
 
-Every approved skill is copied to `~/Documents/Claude learned skills`, with a `SYNC.json` that lists which ones your account is missing or has an older version of. To add them:
+When you approve a skill inside Cowork, Claude immediately proposes or saves it to your account using Cowork's built-in skill tool (`propose_skills`, `save_skill`, or `SendUserFile`). Every approved skill is also mirrored to `~/Documents/Claude learned skills` with a `SYNC.json` for syncing skills approved in Claude Code or Codex:
 
 1. Approve the skill as usual.
 2. Install this plugin in Cowork once: **Customize > Plugins**, then upload the repo zip or add the marketplace `langchain-samples/coding-agent-self-improvement`.
-3. In Cowork, say **"sync my learned skills"**. The first time, it asks for access to `~/Documents/Claude learned skills`.
-4. It saves each skill that needs it with Cowork's built-in `save_skill` tool. It doesn't change the text.
-5. The plugin notices on its next run. It removes its own Claude Code copy so the skill doesn't load twice. Codex keeps a local copy.
+3. In Cowork, say **"sync my learned skills"**. With the bundled MCP server it reads the sync bundle directly; otherwise it asks for access to `~/Documents/Claude learned skills`.
+4. It proposes/saves each skill that needs syncing verbatim without editing the text.
+5. The plugin marks it in your account and removes its own local Claude Code copy so the skill doesn't load twice. Codex keeps a local copy.
 
 After you edit or update a skill, the copy in your account is older. The page says "Changed since you added it", and `si.py skills` says so too. Say "sync my learned skills" again to update it.
 
@@ -153,8 +163,9 @@ The upload, redaction, caching, and evidence resolution come from Harrison Chase
 
 ```
 coding-agent-self-improvement/
-├── .claude-plugin/              # Claude Code plugin + marketplace manifests
+├── .claude-plugin/              # Claude Code & Cowork plugin + marketplace manifests
 ├── .codex-plugin/               # Codex plugin manifest
+├── .mcp.json                    # Bundled local stdio MCP server for Cowork
 ├── skills/
 │   ├── study-conversations/     # detect, group, draft, approve
 │   ├── update-skills/           # the same loop, incremental, plus measurement
@@ -164,10 +175,11 @@ coding-agent-self-improvement/
 │   ├── sync-learned-skills/     # in Cowork: save approved skills to your Claude account
 │   └── _lib/                    # shared code (not a skill)
 │       ├── si.py                # CLI the skills call
-│       ├── selfimprove/         # sources, ledger, skill store, measurement, UI
+│       ├── mcp_server.py        # local stdio MCP server (zero dependencies)
+│       ├── selfimprove/         # sources, cloud Cowork sync, ledger, skill store, UI
 │       ├── questions/           # the fixed detection questions
 │       ├── references/          # how to write skills and questions
-│       ├── ui/                  # the HTML template
+│       ├── ui/                  # HTML templates (learned skills + local setup)
 │       └── vendor/agent-trace-analyzer/
 └── tests/
 ```

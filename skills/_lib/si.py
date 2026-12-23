@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """coding-agent-self-improvement CLI. Python 3.8+, standard library only.
 
-    si.py doctor | status
-    si.py scan --host H (--dry-run | --yes) [--sources a,b] [--since 30d] [--limit N] [--detect-only | --measure-only]
+    si.py doctor | status | setup [--open] | sync-cloud [--limit N] | import-export FILE
+    si.py scan --host H (--dry-run | --yes) [--sources a,b] [--since 30d] [--limit N] [--detect-only | --measure-only] [--no-sync-cloud]
     si.py capture --host H (--dry-run | --yes) [--session current|ID] [--source S] [--turns 3]
     si.py pack [--session ID] [--weakness W-001] [--all] [--max 60]
     si.py weakness list | add --file F | update W-001 --file F | retire W-001
@@ -25,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from selfimprove import config, ledger, measure, raven, skillstore, sources  # noqa: E402
+from selfimprove import config, cowork_cloud, ledger, measure, raven, skillstore, sources  # noqa: E402
 
 NEEDS_CONSENT = ("A real run uploads transcripts. Run with --dry-run first, show the user what would be "
                  "uploaded, and rerun with --yes once they agree.")
@@ -52,10 +52,11 @@ def cmd_doctor(a):
     print("Python %s" % sys.version.split()[0])
     key, where = config.openrouter_key()
     print("OpenRouter key: %s" % ("found (%s)" % where if key else
-          "NOT FOUND. In your own terminal (never in chat), either export OPENROUTER_API_KEY=... or run: "
-          "pbpaste > %s && chmod 600 %s" % (config.home() / "openrouter.key", config.home() / "openrouter.key")))
+          "NOT FOUND. Run `si.py setup --open` (or call si_open_setup in Cowork) to paste it into a private "
+          "local page, or in your own terminal run: pbpaste > %s && chmod 600 %s"
+          % (config.home() / "openrouter.key", config.home() / "openrouter.key")))
     if key and config.key_problem(key):
-        print("  but it looks wrong: %s. Copy the key again and rerun the command above." % config.key_problem(key))
+        print("  but it looks wrong: %s. Re-enter it via `si.py setup --open`." % config.key_problem(key))
         key = None
     ok &= bool(key)
     host = _host(a)
@@ -69,13 +70,18 @@ def cmd_doctor(a):
         if files:
             old = min(f.stat().st_mtime for f in files)
             import time
-            print("  %-12s %4d sessions, oldest %d days ago  (%s)" % (
+            print("  %-13s %4d sessions, oldest %d days ago  (%s)" % (
                 s, len(files), (time.time() - old) // 86400, sources.root(s)))
         else:
-            print("  %-12s none found" % s)
-    if not found:
-        print("  No transcripts visible. Inside Cowork's sandbox this is expected: run this plugin from "
-              "Claude Code or Codex on the same machine (it can read Cowork sessions with --sources cowork).")
+            print("  %-13s none found" % s)
+    cloud = cowork_cloud.status()
+    if cloud["auto_sync_supported"]:
+        print("  (Cloud Cowork: signed-in Claude Desktop detected on macOS; `sync-cloud` or `scan` will pull cloud sessions.)")
+    elif not cloud["cached_sessions"]:
+        print("  (Cloud Cowork: no cached cloud sessions yet. On macOS, sign in to Claude Desktop; on any OS, "
+              "import a Claude Export data ZIP via `si.py setup --open` or `si.py import-export <file>`.)")
+    if not found and not cloud["auto_sync_supported"]:
+        print("  No transcripts visible here. In Cowork, use the bundled self-improvement MCP tools so scans run on your computer.")
     settings = config.claude_home() / "settings.json"
     days = 30
     try:
@@ -86,8 +92,12 @@ def cmd_doctor(a):
         print("\nClaude Code deletes transcripts after %s days (cleanupPeriodDays)." % days
               + (" Raise it in %s to keep more history to learn from." % settings if days <= 30 else ""))
     print("\nInstall targets for approved skills:")
-    for t, p in config.targets().items():
-        print("  %-12s %s%s" % (t, p, "" if os.access(p if p.exists() else p.parent, os.W_OK) else "  (NOT WRITABLE)"))
+    targets = config.targets()
+    for t, p in targets.items():
+        print("  %-13s %s%s" % (t, p, "" if os.access(p if p.exists() else p.parent, os.W_OK) else "  (NOT WRITABLE)"))
+    cw = skillstore.cowork_folder()
+    if cw:
+        print("  %-13s %s (Claude account sync folder)" % ("cowork-folder", cw))
     if not getattr(a, "no_network", False):
         try:
             urllib.request.urlopen("https://openrouter.ai/api/v1/models", timeout=8)
@@ -97,6 +107,42 @@ def cmd_doctor(a):
             print("\nopenrouter.ai: NOT reachable (%s). Inside a sandbox, allow the domain or run from your own terminal."
                   % type(e).__name__)
     print("\n" + ("Ready." if ok else "Fix the items above before a real run."))
+
+
+def cmd_setup(a):
+    from selfimprove import server, ui
+    url = server.ensure_running(path="/setup")
+    if not url:
+        sys.exit("Could not start the local setup server. See %s" % (config.home() / "ui" / "server.log"))
+    link = config.home() / "ui" / "setup-open.html"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.write_text('<!doctype html><meta http-equiv="refresh" content="0;url=%s">' % url, encoding="utf-8")
+    os.chmod(link, 0o600)
+    if getattr(a, "open", True):
+        ui.open_url(url)
+    print("Opened the private setup page in your browser (127.0.0.1 only).")
+    print("Paste your OpenRouter API key there (it is saved with 0600 permissions and never enters chat).")
+    print("If the browser didn't open, open this private local file: %s" % link)
+
+
+def cmd_sync_cloud(a):
+    try:
+        res = cowork_cloud.sync(limit=getattr(a, "limit", None))
+    except cowork_cloud.CloudCoworkError as e:
+        sys.exit("Cloud Cowork sync failed: %s" % e)
+    print("Cloud Cowork synced: %d new, %d updated, %d unchanged (%d total cached in %s)." % (
+        res["synced"], res["updated"], res["unchanged"], res["total"], cowork_cloud.cache_dir()
+    ))
+
+
+def cmd_import_export(a):
+    try:
+        res = cowork_cloud.import_export_path(a.file)
+    except cowork_cloud.CloudCoworkError as e:
+        sys.exit("Import failed: %s" % e)
+    print("Imported %d conversation(s) (%d skipped, %d total cached in %s)." % (
+        res["imported"], res["skipped"], res["total"], cowork_cloud.cache_dir()
+    ))
 
 
 def cmd_status(a):
@@ -124,14 +170,34 @@ def cmd_status(a):
 
 
 # --------------------------------------------------------------------------
+def _maybe_sync_cloud(requested_sources, no_sync_cloud=False):
+    if no_sync_cloud or not config.load().get("cowork_cloud", True):
+        return
+    if requested_sources is not None and "cowork-cloud" not in requested_sources:
+        return
+    st = cowork_cloud.status()
+    if not st["auto_sync_supported"]:
+        return
+    try:
+        res = cowork_cloud.sync()
+        print("Synced cloud Cowork sessions: %d new, %d updated, %d unchanged (%d cached)." % (
+            res["synced"], res["updated"], res["unchanged"], res["total"]
+        ))
+    except cowork_cloud.CloudCoworkError as e:
+        print("Note: skipped automatic cloud Cowork sync (%s)" % e)
+
+
 def cmd_scan(a):
     if not a.dry_run and not a.yes:
         sys.exit(NEEDS_CONSENT)
     host = _host(a)
-    srcs = a.sources.split(",") if a.sources else [s for s in sources.SOURCES if sources.list_files(s)]
-    bad = [s for s in srcs if s not in sources.SOURCES]
-    if bad:
-        sys.exit("Unknown source: %s" % ", ".join(bad))
+    req_srcs = [s.strip() for s in a.sources.split(",") if s.strip()] if a.sources else None
+    if req_srcs:
+        bad = [s for s in req_srcs if s not in sources.SOURCES]
+        if bad:
+            sys.exit("Unknown source: %s" % ", ".join(bad))
+    _maybe_sync_cloud(req_srcs, no_sync_cloud=getattr(a, "no_sync_cloud", False))
+    srcs = req_srcs if req_srcs is not None else [s for s in sources.SOURCES if sources.list_files(s)]
     if not srcs:
         sys.exit("No transcripts found. Run `si.py doctor`.")
     before = len(ledger.signals())
@@ -147,7 +213,7 @@ def cmd_scan(a):
             if cur:
                 exclude.append(cur.stem)
                 print("\n(excluding the running session %s; use /capture for it)" % cur.stem[:8])
-        explicit = files if src == "cowork" else None
+        explicit = files if src in ("cowork", "cowork-cloud") else None
         common = dict(files=explicit, exclude=exclude, dry_run=a.dry_run, yes=a.yes, since=a.since, limit=a.limit)
         if not a.measure_only:
             print("\n== %s: detecting where you steered the agent ==" % src)
@@ -360,12 +426,14 @@ def cmd_approve(a):
     print("Installed %s v%d:" % (m["name"], m["version"]))
     for t, p in m["targets"].items():
         print("  %s: %s" % (t, p))
+    if not m["targets"] and skillstore.cowork_folder():
+        print("  cowork-folder: %s" % (skillstore.cowork_folder() / m["name"]))
     print("It loads in new sessions. Edit those files by hand anytime; your edits are kept.")
     state = skillstore.account_state(m)
     if state == "changed":
-        print("Your Claude account has an older version. To update Cowork: si add-to-claude %s" % m["slug"])
+        print("Your Claude account has an older version. To update Cowork: say \"sync my learned skills\" or run si add-to-claude %s" % m["slug"])
     elif state == "not-added":
-        print("Cowork can't use it until it's in your Claude account: si add-to-claude %s" % m["slug"])
+        print("Cowork can't use it until it's in your Claude account: say \"sync my learned skills\" or run si add-to-claude %s" % m["slug"])
 
 
 def cmd_add_to_claude(a):
@@ -477,9 +545,16 @@ def main(argv=None):
     p = sub.add_parser("doctor"); p.add_argument("--host"); p.add_argument("--no-network", action="store_true")
     p.set_defaults(fn=cmd_doctor)
     sub.add_parser("status").set_defaults(fn=cmd_status)
+    p = sub.add_parser("setup"); p.add_argument("--no-open", dest="open", action="store_false", default=True)
+    p.set_defaults(fn=cmd_setup)
+    p = sub.add_parser("sync-cloud"); p.add_argument("--limit", type=int)
+    p.set_defaults(fn=cmd_sync_cloud)
+    p = sub.add_parser("import-export"); p.add_argument("file")
+    p.set_defaults(fn=cmd_import_export)
 
     p = sub.add_parser("scan")
     p.add_argument("--host"); p.add_argument("--sources"); p.add_argument("--since"); p.add_argument("--limit", type=int)
+    p.add_argument("--no-sync-cloud", action="store_true")
     g = p.add_mutually_exclusive_group(); g.add_argument("--dry-run", action="store_true"); g.add_argument("--yes", action="store_true")
     g = p.add_mutually_exclusive_group(); g.add_argument("--detect-only", action="store_true"); g.add_argument("--measure-only", action="store_true")
     p.set_defaults(fn=cmd_scan)

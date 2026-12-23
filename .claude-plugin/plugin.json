@@ -14,8 +14,8 @@
     "evals",
     "claude-code",
     "codex",
+    "cowork",
     "raven-1",
     "self-improvement"
-  ],
-  "skills": "./skills/"
+  ]
 }
