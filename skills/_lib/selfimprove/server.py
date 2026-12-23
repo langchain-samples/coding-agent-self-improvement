@@ -9,6 +9,7 @@
   skill is in the user's Claude account. There is no approve or reject endpoint: approval stays
   a phrase the user gives their agent.
 """
+import base64
 import json
 import os
 import re
@@ -22,19 +23,85 @@ import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import config, ledger, skillstore
+from . import config, cowork_cloud, ledger, skillstore, sources
 
 IDLE_SECONDS = 30 * 60
 MAX_BODY = 100 * 1024
+MAX_IMPORT_BODY = 64 * 1024 * 1024
 API_PATH = re.compile(r"^/api/skills/([a-z0-9][a-z0-9-]{1,50})/(save|reveal|account)$")
+SETUP_API_PATH = re.compile(r"^/api/setup/(status|key|sync-cloud|import)$")
 
 
 def state_file():
     return config.home() / "ui" / "server.json"
 
 
-def _url(port, token):
-    return "http://127.0.0.1:%d/?t=%s" % (port, token)
+def _url(port, token, path="/"):
+    return "http://127.0.0.1:%d%s?t=%s" % (port, path, token)
+
+
+def setup_status():
+    """Current key & source counts for the local setup page (never includes any secret)."""
+    key, where = config.openrouter_key()
+    valid = bool(key and not config.key_problem(key))
+    src_counts = {s: len(sources.list_files(s)) for s in sources.SOURCES}
+    return {
+        "key_configured": valid,
+        "key_source": ("environment" if where == "environment" else "openrouter.key") if valid else None,
+        "sources": src_counts,
+        "cowork_cloud": cowork_cloud.status(),
+    }
+
+
+def setup_page_html(token):
+    data = {"token": token, "status": setup_status()}
+    s = json.dumps(data, ensure_ascii=False).replace("</", "<\\/").replace("<!--", "\\u003c!--")
+    return config.UI_SETUP_TEMPLATE.read_text(encoding="utf-8").replace("__SETUP_JSON__", s, 1)
+
+
+def handle_setup_action(action, payload):
+    if not isinstance(payload, dict):
+        return 400, {"ok": False, "message": "Expected a JSON object."}
+    if action == "status":
+        return 200, {"ok": True, "status": setup_status()}
+    if action == "key":
+        raw = payload.get("key")
+        if not isinstance(raw, str):
+            return 400, {"ok": False, "message": "Paste your OpenRouter key as text."}
+        try:
+            config.save_openrouter_key(raw)
+        except ValueError as e:
+            return 400, {"ok": False, "message": "That doesn't look like an OpenRouter key: %s." % e}
+        except OSError as e:
+            return 500, {"ok": False, "message": "Could not write key file: %s" % e}
+        return 200, {
+            "ok": True,
+            "message": "Saved your OpenRouter key privately (0600). Return to Cowork and continue.",
+            "status": setup_status(),
+        }
+    if action == "sync-cloud":
+        try:
+            res = cowork_cloud.sync()
+        except cowork_cloud.CloudCoworkError as e:
+            return 400, {"ok": False, "message": str(e), "status": setup_status()}
+        msg = "Synced cloud Cowork: %d new, %d updated, %d unchanged (%d total cached)." % (
+            res["synced"], res["updated"], res["unchanged"], res["total"]
+        )
+        return 200, {"ok": True, "message": msg, "result": res, "status": setup_status()}
+    if action == "import":
+        try:
+            raw_b64 = payload.get("data_base64")
+            if not isinstance(raw_b64, str) or not raw_b64.strip():
+                return 400, {"ok": False, "message": "Provide a Claude export file (.zip or conversations.json)."}
+            raw = base64.b64decode(raw_b64.encode("ascii"), validate=True)
+            res = cowork_cloud.import_export_bytes(raw)
+        except (ValueError, cowork_cloud.CloudCoworkError) as e:
+            return 400, {"ok": False, "message": str(e), "status": setup_status()}
+        msg = "Imported %d conversation(s) (%d skipped, %d total cached)." % (
+            res["imported"], res["skipped"], res["total"]
+        )
+        return 200, {"ok": True, "message": msg, "result": res, "status": setup_status()}
+    return 404, {"ok": False, "message": "Not found"}
 
 
 # --------------------------------------------------------------------------
@@ -247,6 +314,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._deny(403, "This page needs the link printed by /show-me-what-you-learned.")
         if u.path == "/health":
             return self._send(200, {"ok": True})
+        if u.path == "/setup":
+            try:
+                html = setup_page_html(self.server.token)
+            except Exception as e:
+                sys.stderr.write("setup render failed: %r\n" % e)
+                return self._send(500, b"Could not build the setup page. See server.log.", "text/plain; charset=utf-8")
+            return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
         if u.path in ("/", "/index.html"):
             from . import ui
             try:
@@ -275,9 +349,20 @@ class Handler(BaseHTTPRequestHandler):
             length = -1
         if length < 0:
             return self._deny(411, "Content-Length required")
-        if length > MAX_BODY:
+        req_path = urlparse(self.path).path
+        sm = SETUP_API_PATH.match(req_path)
+        max_len = MAX_IMPORT_BODY if (sm and sm.group(1) == "import") else MAX_BODY
+        if length > max_len:
             return self._deny(413, "Too large")
-        m = API_PATH.match(urlparse(self.path).path)
+        if sm:
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                return self._deny(400, "Invalid JSON")
+            with self.server.save_lock:
+                status, out = handle_setup_action(sm.group(1), payload)
+            return self._send(status, out)
+        m = API_PATH.match(req_path)
         if not m:
             return self._deny(404, "Not found")
         try:
@@ -388,11 +473,11 @@ def running():
     return None
 
 
-def ensure_running(wait=5.0):
+def ensure_running(wait=5.0, path="/"):
     """URL of a running page server, starting a detached one if needed. None if it can't start."""
     s = running()
     if s:
-        return _url(s["port"], s["token"])
+        return _url(s["port"], s["token"], path=path)
     (config.home() / "ui").mkdir(parents=True, exist_ok=True)
     log = open(str(config.home() / "ui" / "server.log"), "a")
     si = config.LIB / "si.py"
@@ -413,7 +498,7 @@ def ensure_running(wait=5.0):
             return None
         s = running()
         if s and s.get("pid") == proc.pid:
-            return _url(s["port"], s["token"])
+            return _url(s["port"], s["token"], path=path)
         time.sleep(0.1)
     try:
         proc.terminate()  # never reported ready; don't leave it behind

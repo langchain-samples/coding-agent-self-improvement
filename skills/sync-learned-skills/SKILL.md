@@ -5,32 +5,45 @@ description: Save the user's approved learned-* skills (written by coding-agent-
 
 # Sync learned skills to the Claude account
 
-The user has already approved these skills in coding-agent-self-improvement. This skill only saves them;
-it never changes their text. It needs no scripts, so it works inside Cowork's sandbox.
+The user has already approved these skills in coding-agent-self-improvement. This skill only saves
+them to the user's Claude account; it never changes their text.
 
-1. **Find the folder.** The skills are in a folder named `Claude learned skills` (default
-   `~/Documents/Claude learned skills`). If it isn't connected to this session, ask for access to it
-   with Cowork's directory-request tool (`request_cowork_directory`). If the user keeps it elsewhere,
-   ask where.
-2. **Read `SYNC.json`.** Each entry has `name`, `file`, `version` and `needs_sync`. Work only on entries
-   with `needs_sync: true`. If there are none, say everything is already in their account and stop.
-3. **Save each one with Cowork's skill-saving tool** (`save_skill`; load its schema first if it is
-   deferred, and follow its description for the parameters). Pass the skill's `SKILL.md` exactly as
-   written in `file`, with name and description from its frontmatter. Do not edit, merge or shorten it.
-   If the tool asks the user to confirm (for example a Save card), tell the user which skill is
-   waiting for their click and why it was learned (the "Why this skill exists" section, one line).
-   A skill with the same name already in the account is an older version: update it, don't duplicate it.
-4. **Report** in one short list: saved, waiting for the user's confirmation, or failed (with the
-   tool's error). Entries with `remove_from_account: true` were removed by the user in the plugin:
-   tell them to delete those in Customize > Skills, since this skill does not delete anything.
+1. **Get the skills that need syncing.**
+   - **Preferred (works in both cloud and local Cowork):** if the `self-improvement` MCP tools are
+     available, call `si_manage_skill(action="get_sync_bundle")`. It returns every approved skill with
+     `name`, `slug`, `version`, `needs_sync`, and the verbatim `skill_md` text.
+   - **Fallback (without MCP):** read `SYNC.json` from the `Claude learned skills` folder (default
+     `~/Documents/Claude learned skills`). If it isn't connected to this session, ask for access with
+     Cowork's directory-request tool (`request_cowork_directory`). If the user keeps it elsewhere, ask where.
+   - Work only on entries with `needs_sync: true`. If there are none, say everything is already in their
+     account and stop.
 
-If `save_skill` isn't available (you're not in Cowork), say so: in Claude Code the user can run
-`si add-to-claude <name>` or use "Add to Claude" on the /show-me-what-you-learned page instead.
+2. **Save each skill using whichever Cowork skill tool is available in this session** (load its schema
+   first if deferred, and pass the `SKILL.md` text verbatim — do not edit, merge, or shorten it):
+   - **`propose_skills`** (preferred in current Cowork): propose at most **3 skills per call**. For an
+     existing account skill (`state: "changed"`), pass `edits` if the schema requires updates via edits,
+     otherwise pass the full `SKILL.md`.
+   - **`save_skill`** (older Cowork builds): pass the verbatim `SKILL.md` with `name` and `description`
+     from its frontmatter. Update an existing skill in place rather than duplicating it.
+   - **`SendUserFile`** (file-delivery mode): write `<name>.skill` (a ZIP archive containing
+     `<name>/SKILL.md` at the top level) or `<name>.md` to outputs and present it with `SendUserFile`
+     so the user gets the one-click **Save skill** button.
+   - If the tool shows a Save card for confirmation, tell the user which skill is waiting for their
+     click and why it was learned (one line from "Why this skill exists").
 
-The plugin notices the saved skills on its own the next time it runs, and marks them as in the account.
+3. **Mark synced & report.**
+   - Once a skill is saved to the user's account, call `si_manage_skill(action="added", slug=<slug>)`
+     if MCP is available (otherwise the plugin detects it on its next run).
+   - Report in one short list: saved, waiting for confirmation, or failed (with the tool's error).
+   - Entries with `remove_from_account: true` were retired in the plugin: tell the user to delete those
+     in **Customize > Skills**, since this skill never deletes account skills.
+
+If none of `propose_skills`, `save_skill`, or `SendUserFile` is available (you're not in Cowork, or
+organization policy disables skill creation), say so clearly and point the user to
+`si add-to-claude <slug>` (or **Add to Claude** on `/show-me-what-you-learned`) to upload the file in
+**Customize > Skills > Add > Upload skill**.
 
 ## Running it on a schedule
 
 If the user wants this to happen without asking, offer to create a Cowork scheduled task (for example
-daily) whose prompt is "sync my learned skills", with the `Claude learned skills` folder connected.
-Create it only after the user agrees to the schedule.
+daily) whose prompt is "sync my learned skills". Create it only after the user agrees to the schedule.

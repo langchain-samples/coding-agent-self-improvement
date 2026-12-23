@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "self-improvement": {
+      "command": "python3",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/skills/_lib/mcp_server.py"
+      ]
+    }
+  }
+}

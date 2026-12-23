@@ -13,7 +13,12 @@ from datetime import datetime, timezone
 
 from . import config, ledger, skillstore, sources
 
-SOURCE_NAMES = {"claude-code": "Claude Code", "codex": "Codex", "cowork": "Cowork"}
+SOURCE_NAMES = {
+    "claude-code": "Claude Code",
+    "codex": "Codex",
+    "cowork": "Cowork",
+    "cowork-cloud": "Cowork (cloud)",
+}
 TARGET_NAMES = {"claude-code": "Claude Code", "codex": "Codex"}
 HALF_LIFE_DAYS = 14.0
 WHY_HEADING = re.compile(r"^(#{1,6})\s+why this skill exists\s*$", re.I)
@@ -199,7 +204,7 @@ def build_data():
     for v in sess.values():
         s = v.get("source") or "claude-code"
         per_source[s] = per_source.get(s, 0) + 1
-    order = [s for s in ("claude-code", "codex", "cowork") if per_source.get(s)] + \
+    order = [s for s in ("claude-code", "codex", "cowork", "cowork-cloud") if per_source.get(s)] + \
             [s for s in per_source if s not in SOURCE_NAMES]
 
     all_w = ledger.weaknesses()

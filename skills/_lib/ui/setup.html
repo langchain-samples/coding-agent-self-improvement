@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Self-improvement setup</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #fbfbfa; --surface: #ffffff; --ink: #1c1c1e; --muted: #6b6b70; --faint: #9a9aa0;
+  --divider: #ececea; --soft: #f3f3f1; --accent: #2563eb; --accent-ink: #ffffff; --accent-soft: #edf2fe;
+  --green: #1a8a52; --amber: #c27c0e; --red: #c4382c; --radius: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161618; --surface: #1e1e21; --ink: #f2f2f4; --muted: #a8a8ae; --faint: #7d7d84;
+    --divider: #2a2a2e; --soft: #252528; --accent: #6f9bff; --accent-ink: #0b1220; --accent-soft: #1f2840;
+    --green: #4cc38a; --amber: #e8a33d; --red: #f07167;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.wrap { max-width: 640px; margin: 0 auto; padding: 56px 24px 72px; }
+h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.015em; margin: 0 0 8px; }
+h2 { font-size: 18px; font-weight: 600; margin: 0 0 8px; }
+.quiet { color: var(--muted); font-size: 14px; margin: 0 0 24px; }
+.card {
+  background: var(--surface); border: 1px solid var(--divider); border-radius: var(--radius);
+  padding: 22px 24px; margin-bottom: 18px;
+}
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+input[type="password"], input[type="text"] {
+  flex: 1 1 260px; font: 15px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 10px 12px; border-radius: 10px; border: 1px solid var(--divider);
+  background: var(--bg); color: var(--ink);
+}
+input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button { font: inherit; }
+.primary {
+  appearance: none; border: 0; background: var(--accent); color: var(--accent-ink); font-weight: 600;
+  padding: 10px 18px; border-radius: 10px; cursor: pointer;
+}
+.primary:hover { filter: brightness(1.06); }
+.primary:disabled { opacity: 0.55; cursor: default; }
+.secondary {
+  appearance: none; border: 1px solid var(--divider); background: var(--soft); color: var(--ink);
+  font-weight: 500; padding: 9px 14px; border-radius: 10px; cursor: pointer;
+}
+.secondary:hover { filter: brightness(0.97); }
+.msg { font-size: 14px; margin: 12px 0 0; min-height: 1.4em; }
+.ok { color: var(--green); }
+.err { color: var(--red); }
+.warn { color: var(--amber); }
+.pill {
+  display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px;
+  background: var(--soft); color: var(--muted); margin-left: 8px; vertical-align: middle;
+}
+.pill.good { background: color-mix(in srgb, var(--green) 15%, transparent); color: var(--green); }
+.pill.need { background: color-mix(in srgb, var(--amber) 16%, transparent); color: var(--amber); }
+ul.sources { list-style: none; padding: 0; margin: 10px 0 14px; font-size: 14px; }
+ul.sources li { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--divider); }
+ul.sources li:last-child { border-bottom: 0; }
+a { color: var(--accent); text-underline-offset: 3px; }
+.footer { display: flex; justify-content: space-between; align-items: center; margin-top: 24px; font-size: 14px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Self-improvement setup</h1>
+  <p class="quiet">This page runs privately on your computer (127.0.0.1 only). Keys saved here stay in <code>~/.coding-agent-self-improvement/openrouter.key</code> with 0600 permissions and are never written to chat transcripts.</p>
+
+  <div class="card">
+    <h2>1. OpenRouter API key <span id="key-pill" class="pill">Checking…</span></h2>
+    <p class="quiet">Used by LangChain’s <code>raven-1</code> trajectory model to find where you had to steer your agent. Get a key at <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer">openrouter.ai/settings/keys</a>.</p>
+    <div class="row">
+      <input id="key-input" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-...">
+      <button id="save-key" class="primary" type="button">Save key</button>
+    </div>
+    <div id="key-msg" class="msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>2. Conversation sources</h2>
+    <ul id="sources-list" class="sources"></ul>
+    <div class="row">
+      <button id="sync-cloud" class="secondary" type="button">Sync cloud Cowork sessions</button>
+      <label class="secondary" style="cursor:pointer;">
+        Import Claude export (.zip / .json)
+        <input id="export-file" type="file" accept=".zip,.json,application/zip,application/json" style="display:none;">
+      </label>
+    </div>
+    <div id="sync-msg" class="msg"></div>
+  </div>
+
+  <div class="footer">
+    <span>Once saved, return to Cowork and tell Claude you’re ready.</span>
+    <a id="dashboard-link" href="#">Open learned skills</a>
+  </div>
+</div>
+<script id="setup-data" type="application/json">__SETUP_JSON__</script>
+<script>
+const BOOT = JSON.parse(document.getElementById("setup-data").textContent);
+const TOKEN = BOOT.token;
+document.getElementById("dashboard-link").href = "/?t=" + encodeURIComponent(TOKEN);
+
+function setMsg(id, text, cls) {
+  const el = document.getElementById(id);
+  el.textContent = text || "";
+  el.className = "msg" + (cls ? " " + cls : "");
+}
+
+function renderStatus(st) {
+  const pill = document.getElementById("key-pill");
+  if (st.key_configured) {
+    pill.textContent = "Saved (" + st.key_source + ")";
+    pill.className = "pill good";
+  } else {
+    pill.textContent = "Missing";
+    pill.className = "pill need";
+  }
+  const ul = document.getElementById("sources-list");
+  ul.textContent = "";
+  const names = {
+    "claude-code": "Claude Code (local)",
+    "codex": "Codex (local)",
+    "cowork": "Cowork (local)",
+    "cowork-cloud": "Cowork (cloud + exports)"
+  };
+  for (const [k, count] of Object.entries(st.sources || {})) {
+    const li = document.createElement("li");
+    const left = document.createElement("span");
+    left.textContent = names[k] || k;
+    const right = document.createElement("span");
+    right.style.color = "var(--muted)";
+    right.textContent = count + (count === 1 ? " session" : " sessions");
+    li.appendChild(left);
+    li.appendChild(right);
+    ul.appendChild(li);
+  }
+  const syncBtn = document.getElementById("sync-cloud");
+  if (st.cowork_cloud && !st.cowork_cloud.auto_sync_supported) {
+    syncBtn.title = "Automatic sync uses signed-in Claude Desktop on macOS; use Import on other systems.";
+  }
+}
+
+async function api(path, body) {
+  const resp = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Token": TOKEN },
+    body: JSON.stringify(body || {})
+  });
+  const data = await resp.json().catch(() => ({ ok: false, message: "Invalid server response." }));
+  return { status: resp.status, data };
+}
+
+document.getElementById("save-key").addEventListener("click", async () => {
+  const input = document.getElementById("key-input");
+  const key = input.value.trim();
+  if (!key) {
+    setMsg("key-msg", "Paste your OpenRouter API key first.", "err");
+    return;
+  }
+  const btn = document.getElementById("save-key");
+  btn.disabled = true;
+  setMsg("key-msg", "Saving…");
+  try {
+    const { data } = await api("/api/setup/key", { key });
+    if (data.ok) {
+      input.value = "";
+      setMsg("key-msg", data.message || "Saved. Return to Cowork and continue.", "ok");
+      if (data.status) renderStatus(data.status);
+    } else {
+      setMsg("key-msg", data.message || "Could not save key.", "err");
+    }
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("sync-cloud").addEventListener("click", async () => {
+  const btn = document.getElementById("sync-cloud");
+  btn.disabled = true;
+  setMsg("sync-msg", "Syncing cloud Cowork sessions from Claude Desktop…");
+  try {
+    const { data } = await api("/api/setup/sync-cloud", {});
+    if (data.ok) {
+      setMsg("sync-msg", data.message, "ok");
+      if (data.status) renderStatus(data.status);
+    } else {
+      setMsg("sync-msg", data.message || "Sync failed.", "err");
+    }
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("export-file").addEventListener("change", async (ev) => {
+  const file = ev.target.files && ev.target.files[0];
+  if (!file) return;
+  setMsg("sync-msg", "Importing " + file.name + "…");
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  const { data } = await api("/api/setup/import", { data_base64: btoa(bin) });
+  if (data.ok) {
+    setMsg("sync-msg", data.message, "ok");
+    if (data.status) renderStatus(data.status);
+  } else {
+    setMsg("sync-msg", data.message || "Import failed.", "err");
+  }
+  ev.target.value = "";
+});
+
+renderStatus(BOOT.status);
+</script>
+</body>
+</html>

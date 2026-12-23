@@ -315,6 +315,48 @@ class ServerTest(unittest.TestCase):
             time.sleep(0.1)
         self.assertFalse((self.ledger / "ui" / "server.json").exists())
 
+    # ---------------------------------------------------------------- setup page
+    def test_setup_page_and_key_save(self):
+        self.assertEqual(self.request("GET", "/setup")[0], 403)
+        status, html = self.request("GET", "/setup?t=" + self.token)
+        self.assertEqual(status, 200)
+        self.assertIn("Self-improvement setup", html)
+
+        status, res = self.request("POST", "/api/setup/key", {"key": "not-an-openrouter-key"},
+                                   headers={"X-Token": self.token})
+        self.assertEqual(status, 400)
+        self.assertFalse(res["ok"])
+
+        secret = "sk-or-v1-test-key-secret-value-123456"
+        status, res = self.request("POST", "/api/setup/key", {"key": secret},
+                                   headers={"X-Token": self.token})
+        self.assertEqual(status, 200, res)
+        self.assertTrue(res["ok"])
+        self.assertNotIn(secret, json.dumps(res))  # never echo the key back
+        self.assertTrue(res["status"]["key_configured"])
+        key_file = self.ledger / "openrouter.key"
+        self.assertTrue(key_file.is_file())
+        self.assertEqual(oct(key_file.stat().st_mode & 0o777), "0o600")
+        self.assertEqual(key_file.read_text().strip(), secret)
+
+    def test_setup_import_endpoint(self):
+        import base64
+        # Arbitrary filesystem paths over HTTP must be rejected
+        status, res = self.request("POST", "/api/setup/import", {"path": "/etc/passwd"},
+                                   headers={"X-Token": self.token})
+        self.assertEqual(status, 400)
+        self.assertFalse(res["ok"])
+
+        convs = [{"uuid": "c1", "name": "Imported chat", "created_at": "2026-12-01T10:00:00Z",
+                  "chat_messages": [{"sender": "human", "text": "hello"}, {"sender": "assistant", "text": "hi"}]}]
+        b64 = base64.b64encode(json.dumps(convs).encode()).decode("ascii")
+        status, res = self.request("POST", "/api/setup/import", {"data_base64": b64},
+                                   headers={"X-Token": self.token})
+        self.assertEqual(status, 200, res)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["result"]["imported"], 1)
+        self.assertEqual(res["status"]["sources"]["cowork-cloud"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
