@@ -12,9 +12,13 @@ Nothing except JSON-RPC responses is ever written to stdout.
 import io
 import json
 import os
+import re
+import secrets
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -24,8 +28,13 @@ sys.path.insert(0, str(LIB))
 
 from selfimprove import config, cowork_cloud, ledger, skillstore, sources  # noqa: E402
 
-SERVER_INFO = {"name": "self-improvement", "version": "0.2.0"}
+SERVER_INFO = {"name": "self-improvement", "version": "0.3.0"}
 SUPPORTED_PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+JOB_ID_RE = re.compile(r"^scan-[0-9A-Za-z_-]{6,64}$")
+DEFAULT_SCAN_WAIT_SECONDS = 45
+MAX_LOG_TAIL_CHARS = 8000
+_JOBS_LOCK = threading.Lock()
+_SCAN_JOBS = {}  # job_id -> {"proc": Popen, "log": Path, "meta": Path, "started": float}
 
 
 def _run_si(args, timeout=600):
@@ -89,6 +98,158 @@ def _tool_sync_cloud(args):
     return _run_si(cmd, timeout=300)
 
 
+def _jobs_dir():
+    d = config.home() / "jobs"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _pid_alive(pid):
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except (OSError, SystemError):
+        return False
+
+
+def _read_log_tail(log_path, max_chars=MAX_LOG_TAIL_CHARS):
+    if not log_path or not log_path.is_file():
+        return ""
+    try:
+        text = log_path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+    if len(text) <= max_chars:
+        return text
+    return "... (truncated, showing last %d chars) ...\n" % max_chars + text[-max_chars:]
+
+
+def _write_job_meta(meta_path, data):
+    tmp = meta_path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(str(tmp), str(meta_path))
+
+
+def _start_scan_job(cmd):
+    jobs_dir = _jobs_dir()
+    job_id = "scan-%s-%s" % (time.strftime("%Y%m%d-%H%M%S", time.gmtime()), secrets.token_hex(3))
+    log_path = jobs_dir / (job_id + ".log")
+    meta_path = jobs_dir / (job_id + ".json")
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUNBUFFERED"] = "1"
+    kw = {}
+    if os.name == "nt":
+        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    log_fh = open(str(log_path), "w", encoding="utf-8", errors="replace")
+    try:
+        proc = subprocess.Popen(
+            [sys.executable, str(SI)] + [str(a) for a in cmd],
+            stdin=subprocess.DEVNULL,
+            stdout=log_fh,
+            stderr=subprocess.STDOUT,
+            env=env,
+            **kw,
+        )
+    finally:
+        log_fh.close()
+    started = time.time()
+    meta = {
+        "job_id": job_id,
+        "pid": proc.pid,
+        "started_at": started,
+        "status": "running",
+        "returncode": None,
+        "cmd": [str(a) for a in cmd],
+    }
+    _write_job_meta(meta_path, meta)
+    with _JOBS_LOCK:
+        _SCAN_JOBS[job_id] = {"proc": proc, "log": log_path, "meta": meta_path, "started": started}
+    return job_id, proc, log_path, meta_path, started
+
+
+def _inspect_scan_job(job_id=None):
+    jobs_dir = _jobs_dir()
+    if job_id is not None:
+        if not isinstance(job_id, str) or not JOB_ID_RE.match(job_id):
+            return None, "Invalid job_id."
+    else:
+        with _JOBS_LOCK:
+            mem_ids = list(_SCAN_JOBS.keys())
+        metas = sorted(jobs_dir.glob("scan-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if mem_ids:
+            job_id = mem_ids[-1]
+        elif metas:
+            job_id = metas[0].stem
+        else:
+            return None, "No scan jobs found."
+
+    with _JOBS_LOCK:
+        entry = _SCAN_JOBS.get(job_id)
+
+    meta_path = jobs_dir / (job_id + ".json")
+    log_path = jobs_dir / (job_id + ".log")
+    if entry is None and not meta_path.is_file():
+        return None, "Scan job %r not found." % job_id
+
+    meta = {}
+    if meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            meta = {}
+
+    started = entry["started"] if entry else float(meta.get("started_at") or time.time())
+    status = meta.get("status") or "running"
+    rc = meta.get("returncode")
+
+    if entry is not None:
+        polled = entry["proc"].poll()
+        if polled is None:
+            status = "running"
+            rc = None
+        else:
+            rc = polled
+            status = "completed" if rc == 0 else "failed"
+            if meta.get("status") != status or meta.get("returncode") != rc:
+                meta.update(status=status, returncode=rc, finished_at=time.time())
+                _write_job_meta(meta_path, meta)
+    elif status == "running":
+        if not _pid_alive(meta.get("pid")):
+            status = "completed"
+            meta.update(status=status, finished_at=time.time())
+            _write_job_meta(meta_path, meta)
+
+    return {
+        "job_id": job_id,
+        "status": status,
+        "returncode": rc,
+        "elapsed_seconds": round(max(0.0, time.time() - started), 1),
+        "log": _read_log_tail(log_path),
+    }, None
+
+
+def _format_job_status(info):
+    sig = ledger.signals()
+    asg = ledger.assignments()
+    un = sum(1 for s in sig if s not in asg)
+    header = "Scan job %s: %s (%.1fs elapsed · ledger: %d signals, %d unassigned)" % (
+        info["job_id"], info["status"], info["elapsed_seconds"], len(sig), un
+    )
+    parts = [header]
+    if info["log"]:
+        parts.append("\n" + info["log"])
+    if info["status"] == "running":
+        parts.append(
+            "\nScan is still running in the background (no timeout kill). "
+            "Call si_scan_status(job_id=%r) to check progress or get the final summary." % info["job_id"]
+        )
+    return "\n".join(parts)
+
+
 def _tool_scan(args):
     dry_run = bool(args.get("dry_run"))
     yes = bool(args.get("yes"))
@@ -105,13 +266,56 @@ def _tool_scan(args):
         cmd += ["--since", str(args["since"])]
     if args.get("limit"):
         cmd += ["--limit", str(int(args["limit"]))]
+    if args.get("concurrency"):
+        cmd += ["--concurrency", str(int(args["concurrency"]))]
+    if args.get("no_thinking"):
+        cmd.append("--no-thinking")
+    if args.get("large_mb") is not None:
+        cmd += ["--large-mb", str(float(args["large_mb"]))]
+    if args.get("large_turns"):
+        cmd += ["--large-turns", str(int(args["large_turns"]))]
     if args.get("detect_only"):
         cmd.append("--detect-only")
     elif args.get("measure_only"):
         cmd.append("--measure-only")
     if args.get("sync_cloud") is False:
         cmd.append("--no-sync-cloud")
-    return _run_si(cmd, timeout=600)
+
+    if not yes:
+        return _run_si(cmd, timeout=180)
+
+    background = bool(args.get("background"))
+    raw_wait = 0 if background else args.get("wait_seconds", DEFAULT_SCAN_WAIT_SECONDS)
+    wait_seconds = max(0.0, min(float(raw_wait), 120.0))
+
+    job_id, proc, log_path, meta_path, _ = _start_scan_job(cmd)
+    deadline = time.time() + wait_seconds
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            break
+        time.sleep(0.15)
+
+    info, _ = _inspect_scan_job(job_id)
+    if info["status"] == "running":
+        return True, _format_job_status(info)
+    out = info["log"] or ("OK" if info["returncode"] == 0 else "Scan failed (exit %s)." % info["returncode"])
+    return info["returncode"] == 0, out
+
+
+def _tool_scan_status(args):
+    wait_seconds = max(0.0, min(float(args.get("wait_seconds") or 0), 60.0))
+    job_id = args.get("job_id")
+    info, err = _inspect_scan_job(job_id)
+    if err:
+        return False, err
+    if wait_seconds > 0 and info["status"] == "running":
+        deadline = time.time() + wait_seconds
+        while time.time() < deadline:
+            time.sleep(0.2)
+            info, err = _inspect_scan_job(info["job_id"])
+            if err or info["status"] != "running":
+                break
+    return info["status"] != "failed", _format_job_status(info)
 
 
 def _tool_capture(args):
@@ -358,7 +562,12 @@ TOOLS = [
     },
     {
         "name": "si_scan",
-        "description": "Scan local and cloud transcripts with raven-1. Always run with dry_run=true first, report session counts/sizes to the user, and rerun with yes=true only after explicit consent.",
+        "description": (
+            "Scan local and cloud transcripts with raven-1. Runs sources in parallel, combines detect+measure "
+            "into 1 pass for new sessions when <=10 total questions, runs regular sessions before auto-chunking "
+            "oversized ones (>5 MB), and continues in the background if still running after wait_seconds (no 10m kill). "
+            "Always run with dry_run=true first, report session counts/sizes to the user, and rerun with yes=true only after consent."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -367,13 +576,31 @@ TOOLS = [
                 "sources": {"type": "string", "description": "Comma-separated sources: claude-code,codex,cowork,cowork-cloud. Omit for all available."},
                 "since": {"type": "string", "description": "Time filter such as '30d' or '7d'."},
                 "limit": {"type": "integer", "description": "Max sessions per source to upload."},
+                "concurrency": {"type": "integer", "description": "Concurrent raven-1 requests per job (default: 8)."},
+                "no_thinking": {"type": "boolean", "description": "Omit assistant thinking blocks to shrink large transcripts."},
+                "large_mb": {"type": "number", "description": "Auto-chunk sessions larger than this MB threshold (default: 5.0; 0 disables)."},
+                "large_turns": {"type": "integer", "description": "Turns per segment for auto-chunked oversized sessions (default: 10)."},
                 "detect_only": {"type": "boolean", "description": "Only run steering detection questions."},
                 "measure_only": {"type": "boolean", "description": "Only run weakness measurement questions."},
                 "sync_cloud": {"type": "boolean", "description": "Auto-sync cloud Cowork sessions before scanning (default: true)."},
+                "background": {"type": "boolean", "description": "Return immediately with a job_id while the scan runs in the background."},
+                "wait_seconds": {"type": "integer", "description": "Seconds to wait before returning a running job_id (default: 45, max: 120)."},
                 "host": {"type": "string", "description": "Current host agent (default: cowork)."},
             },
         },
         "handler": _tool_scan,
+    },
+    {
+        "name": "si_scan_status",
+        "description": "Check progress and output of a running or recently finished background si_scan job (optional wait_seconds up to 60).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "job_id": {"type": "string", "description": "Job ID returned by si_scan (omit for the latest scan job)."},
+                "wait_seconds": {"type": "integer", "description": "Optional seconds (0-60) to wait for completion before returning."},
+            },
+        },
+        "handler": _tool_scan_status,
     },
     {
         "name": "si_capture",

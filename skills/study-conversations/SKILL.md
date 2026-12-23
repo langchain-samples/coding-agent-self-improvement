@@ -57,6 +57,9 @@ How to run commands:
 4. **Small batch first.** Call `si_scan(yes=True, limit=5)` (or `si scan --host <you> --limit 5 --yes`).
    Read `si_pack` (`si pack`). If the flags look like misfires, say so. Then run the full scan with
    the same scope and `yes=true` / `--yes`. Sessions already answered are not uploaded again.
+   If `si_scan` returns a running `job_id`, poll `si_scan_status(job_id=..., wait_seconds=30)` until
+   completed (scans run sources in parallel and auto-chunk oversized sessions > 5 MB, with no 10-minute
+   kill switch).
 5. **Group, question, draft, review.** Follow `<skill-dir>/../_lib/references/loop.md`.
 6. **Wrap up.** Give a short summary: sessions studied, weaknesses found, drafts approved or pending,
    and any instructions-file lines you proposed. If running in Cowork, propose any newly approved skills

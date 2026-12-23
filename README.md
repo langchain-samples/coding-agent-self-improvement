@@ -146,7 +146,7 @@ To move the folder, set `"cowork_folder"` in `~/.coding-agent-self-improvement/c
 - **Formats:** Claude Code and Codex transcript formats are internal and can change between versions
 - **Measurement is a signal, not an experiment.** Sessions after a skill ships may be different work than the ones before. Every rate shows how many sessions it covers, and a skill isn't called "working" until 10 sessions have run since it was installed
 - **Pricing:** raven-1 is in beta and free until 2027-01-01. After that it costs about $0.00075 per request plus $0.0025 per million input tokens, so a few hundred sessions cost cents to a few dollars
-- **Sessions per request:** each request is capped at 40 MB and 10 questions. Larger sessions are skipped and reported
+- **Sessions per request:** each request is capped at 40 MB and 10 questions. Larger sessions are skipped and reported; scans run sources in parallel (default `--concurrency 8`), combine detect + up to 4 active weaknesses into 1 pass for brand-new sessions, process regular sessions first, and automatically chunk oversized sessions (`> 5 MB`) into 10-turn segments (`--large-mb`, `--large-turns`, `--no-thinking`). In Cowork, long `si_scan` runs continue in the background without a 10-minute timeout and can be polled with `si_scan_status`
 
 ## How this differs from built-in features
 

@@ -154,8 +154,8 @@ def signal_id(source, session, segment, qid):
 
 
 def rebuild_signals():
-    """Signals from every detect/capture answer that flags a problem."""
-    recs = raven_records("detect") + raven_records("capture")
+    """Signals from every detect/capture/combined answer that flags a problem."""
+    recs = raven_records("detect") + raven_records("capture") + raven_records("combined")
     cache = remember_sessions(recs)
     out = {}
     for r in recs:

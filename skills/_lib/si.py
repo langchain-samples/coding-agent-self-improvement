@@ -193,6 +193,8 @@ def _maybe_sync_cloud(requested_sources, no_sync_cloud=False):
 
 
 def cmd_scan(a):
+    import concurrent.futures
+
     if not a.dry_run and not a.yes:
         sys.exit(NEEDS_CONSENT)
     host = _host(a)
@@ -206,27 +208,54 @@ def cmd_scan(a):
     if not srcs:
         sys.exit("No transcripts found. Run `si.py doctor`.")
     before = len(ledger.signals())
-    failures = 0
+    batches = {} if a.detect_only else ledger.measurement_batches()
+
+    jobs = []
     for src in srcs:
-        files = sources.list_files(src)
-        if not files:
-            print("\n== %s: no transcripts, skipped" % src)
-            continue
         exclude = []
         if host == src:
             cur = sources.current_session(host)
             if cur:
                 exclude.append(cur.stem)
                 print("\n(excluding the running session %s; use /capture for it)" % cur.stem[:8])
-        explicit = files if src in ("cowork", "cowork-cloud") else None
-        common = dict(files=explicit, exclude=exclude, dry_run=a.dry_run, yes=a.yes, since=a.since, limit=a.limit)
-        if not a.measure_only:
-            print("\n== %s: detecting where you steered the agent ==" % src)
-            failures += raven.run(src, raven.steering_arg(), raven.detect_out(src), **common) != 0
-        if not a.detect_only:
-            for batch, qs in sorted(ledger.measurement_batches().items()):
-                print("\n== %s: measuring %d weakness%s (%s) ==" % (src, len(qs), "es" if len(qs) > 1 else "", ", ".join(qs)))
-                failures += raven.run(src, raven.batch_arg(batch, qs), raven.measure_out(src, batch), **common) != 0
+        files = raven.select_files(src, exclude=exclude, since=a.since, limit=a.limit)
+        if not files:
+            print("\n== %s: no transcripts, skipped" % src)
+            continue
+        jobs.extend(raven.plan_source_jobs(
+            src, files, batches, detect_only=a.detect_only, measure_only=a.measure_only
+        ))
+
+    failures = 0
+    run_kw = dict(
+        dry_run=a.dry_run,
+        yes=a.yes,
+        concurrency=getattr(a, "concurrency", None),
+        no_thinking=getattr(a, "no_thinking", False),
+        large_mb=getattr(a, "large_mb", None),
+        large_turns=getattr(a, "large_turns", None),
+    )
+    if not jobs:
+        print("\nAll selected sessions are already analyzed (0 requests to upload).")
+    elif len(jobs) == 1:
+        failures += raven.run_job(jobs[0], capture_output=False, **run_kw)
+    else:
+        workers = min(len(jobs), 4)
+        print("\nRunning %d scan job(s) across %s (up to %d in parallel)..." % (
+            len(jobs), ", ".join(srcs), workers
+        ))
+        sys.stdout.flush()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+            futs = [ex.submit(raven.run_job, job, capture_output=True, **run_kw) for job in jobs]
+            for fut in concurrent.futures.as_completed(futs):
+                fail_n, out_text = fut.result()
+                failures += fail_n
+                if out_text:
+                    sys.stdout.write(out_text)
+                    if not out_text.endswith("\n"):
+                        sys.stdout.write("\n")
+                    sys.stdout.flush()
+
     if a.dry_run:
         print("\nDry run: nothing was uploaded.")
         return
@@ -559,6 +588,8 @@ def main(argv=None):
 
     p = sub.add_parser("scan")
     p.add_argument("--host"); p.add_argument("--sources"); p.add_argument("--since"); p.add_argument("--limit", type=int)
+    p.add_argument("--concurrency", type=int); p.add_argument("--no-thinking", action="store_true")
+    p.add_argument("--large-mb", type=float); p.add_argument("--large-turns", type=int)
     p.add_argument("--no-sync-cloud", action="store_true")
     g = p.add_mutually_exclusive_group(); g.add_argument("--dry-run", action="store_true"); g.add_argument("--yes", action="store_true")
     g = p.add_mutually_exclusive_group(); g.add_argument("--detect-only", action="store_true"); g.add_argument("--measure-only", action="store_true")
