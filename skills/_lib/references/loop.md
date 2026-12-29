@@ -19,7 +19,9 @@ transcript line, followed by the weaknesses that already exist.
 
 Work only from this output. Do not open transcripts and echo them back. Read every quote before you
 rely on it: a quote is the passage raven-1 pointed to and may not support the flag. A flag with no
-quote is unverified; leave it unassigned.
+quote is unverified (hidden from default `si_pack`); leave unverified flags unassigned. Before
+proposing or approving a draft that states sandbox or tool restrictions, check whether those limits
+still hold in the current environment; reject or rewrite stale environment-constraint drafts.
 
 ## 2. Group signals into weaknesses
 
