@@ -1,6 +1,7 @@
 """Run the vendored agent-trace-analyzer script. It does the uploading, redaction, caching and
 evidence resolution; this module plans files, size tiers, combined passes, and concurrency."""
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -12,10 +13,55 @@ from pathlib import Path
 from . import config, ledger, sources
 
 MAX_QUESTIONS = 10  # raven-1 accepts at most 10 questions per request
+_VENDOR_MOD = None
 
 
 def _script():
     return os.environ.get("SELF_IMPROVE_ANALYZER") or str(config.VENDOR_SCRIPT)
+
+
+def _vendor_module():
+    """Lazily load the vendored analyzer module to compute exact upload payload sizes."""
+    global _VENDOR_MOD
+    if _script() != str(config.VENDOR_SCRIPT):
+        return None  # custom / test fake analyzer
+    if _VENDOR_MOD is None:
+        try:
+            spec = importlib.util.spec_from_file_location("_si_vendor_analyze_traces", str(config.VENDOR_SCRIPT))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _VENDOR_MOD = mod
+        except Exception:  # noqa: BLE001
+            _VENDOR_MOD = False
+    return _VENDOR_MOD or None
+
+
+def payload_size_bytes(source, file_path, limit_bytes, no_thinking=False):
+    """Return (bytes_for_threshold, is_payload_size).
+
+    Only parses files whose raw on-disk size exceeds `limit_bytes`, since converted upload
+    payloads are smaller than raw JSONL (metadata, progress, and snapshots are stripped).
+    """
+    try:
+        raw_sz = file_path.stat().st_size
+    except OSError:
+        return 0, False
+    if raw_sz <= limit_bytes:
+        return raw_sz, False
+    mod = _vendor_module()
+    if mod is None:
+        return raw_sz, False
+    src_key = "codex" if source == "codex" else "claude-code"
+    loader = (getattr(mod, "SOURCES", None) or {}).get(src_key, {}).get("load")
+    if not callable(loader):
+        return raw_sz, False
+    try:
+        s = loader(file_path, keep_thinking=not no_thinking)
+        if not isinstance(s, dict) or s.get("skip"):
+            return 0, True
+        return len(json.dumps(s.get("state") or [])), True
+    except Exception:  # noqa: BLE001
+        return raw_sz, False
 
 
 def steering_questions():
@@ -131,12 +177,51 @@ def _file_sig(path):
     return st.st_size, getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))
 
 
-def _answered_stems(out_path):
-    stems = set()
+def _answered_index(out_path):
+    """Map session stem -> {qids: set, unsegmented: bool, segmented: bool} from an existing JSONL."""
+    idx = {}
     for r in ledger.read_jsonl(out_path):
-        if "answers" in r and r.get("session"):
-            stems.add(r["session"])
-    return stems
+        if "answers" not in r or not r.get("session"):
+            continue
+        stem = r["session"]
+        info = idx.setdefault(stem, {"qids": set(), "unsegmented": False, "segmented": False})
+        if isinstance(r.get("answers"), dict):
+            info["qids"].update(r["answers"].keys())
+        if r.get("segment") is None:
+            info["unsegmented"] = True
+        else:
+            info["segmented"] = True
+    return idx
+
+
+def _out_covers(out_path, answered_map, file_path, required_qids, changed_after=None):
+    info = answered_map.get(file_path.stem)
+    if not info or not required_qids.issubset(info["qids"]):
+        return False
+    try:
+        out_mtime = out_path.stat().st_mtime
+        file_mtime = file_path.stat().st_mtime
+    except OSError:
+        return False
+    if file_mtime > out_mtime + 1e-6:
+        return False
+    if changed_after is not None and changed_after > out_mtime + 1e-6:
+        return False
+    return True
+
+
+def _batch_changed_epoch(batch_id):
+    latest = None
+    for w in ledger.weaknesses():
+        if w.get("status") == "retired" or w.get("batch") != batch_id:
+            continue
+        ts = w.get("question_changed_at")
+        if ts:
+            dt = sources.iso_to_dt(ts)
+            if dt:
+                ep = dt.timestamp()
+                latest = ep if latest is None else max(latest, ep)
+    return latest
 
 
 def _cache_covers(cache_entry, file_path, required_qhashes):
@@ -154,9 +239,9 @@ def _cache_covers(cache_entry, file_path, required_qhashes):
     return all(have.get(qid) == qh for qid, qh in required_qhashes.items())
 
 
-def record_combined_cache(source, files, out_path, qhashes):
-    """Record files successfully answered in `combined-*.jsonl` so later passes don't re-upload them."""
-    done = _answered_stems(out_path)
+def record_scan_cache(source, files, out_path, qhashes):
+    """Record files successfully answered in `out_path` so later passes avoid redundant runs."""
+    done = _answered_index(out_path)
     if not done:
         return
     cache = load_scan_cache(source)
@@ -182,23 +267,32 @@ def record_combined_cache(source, files, out_path, qhashes):
 def plan_source_jobs(source, files, batches, detect_only=False, measure_only=False):
     """Build independent scan jobs for one source, each writing to a distinct `--out` file.
 
-    When `detect` + batch 0 fit within raven-1's 10-question limit, brand-new sessions (not yet
-    in `detect.jsonl` or `measure-0.jsonl`) are sent in ONE combined request instead of two.
+    - Sessions already answered and unmodified in `detect.jsonl` / `measure-*.jsonl` / `combined-*.jsonl`
+      are skipped so they are never queued twice.
+    - When `detect` + batch 0 fit within raven-1's 10-question limit, sessions needing BOTH detect and
+      batch 0 (brand-new or modified) are sent in ONE combined request instead of two.
     """
     if not files:
         return []
     st_hashes = steering_question_hashes()
+    st_qids = set(st_hashes.keys())
     scan_cache = load_scan_cache(source)
-    detect_stems = _answered_stems(detect_out(source))
+    d_out = detect_out(source)
+    detect_idx = _answered_index(d_out)
+
     batch0 = batches.get(0) if batches else None
     batch0_hashes = batch_question_hashes(batch0) if batch0 else {}
+    batch0_qids = set(batch0_hashes.keys())
     can_combine = (
         (not detect_only)
         and (not measure_only)
         and bool(batch0)
         and (len(st_hashes) + len(batch0) <= MAX_QUESTIONS)
     )
-    measure0_stems = _answered_stems(measure_out(source, 0)) if can_combine else set()
+
+    measure_idx = {b: _answered_index(measure_out(source, b)) for b in batches}
+    batch_changed = {b: _batch_changed_epoch(b) for b in batches}
+    batch_hashes = {b: batch_question_hashes(qs) for b, qs in batches.items()}
 
     combined_files = []
     detect_files = []
@@ -206,26 +300,45 @@ def plan_source_jobs(source, files, batches, detect_only=False, measure_only=Fal
 
     for f in files:
         entry = scan_cache.get(f.stem)
-        has_combined_detect = _cache_covers(entry, f, st_hashes)
+        has_detect = _cache_covers(entry, f, st_hashes) or (
+            not detect_only and _out_covers(d_out, detect_idx, f, st_qids)
+        )
         if can_combine:
-            has_combined_b0 = _cache_covers(entry, f, batch0_hashes)
-            brand_new = (f.stem not in detect_stems) and (f.stem not in measure0_stems) and (not has_combined_detect)
-            if brand_new:
+            m0_out = measure_out(source, 0)
+            has_b0 = _cache_covers(entry, f, batch0_hashes) or _out_covers(
+                m0_out, measure_idx[0], f, batch0_qids, changed_after=batch_changed[0]
+            )
+            if not has_detect and not has_b0:
                 combined_files.append(f)
             else:
-                if not has_combined_detect:
+                if not has_detect:
                     detect_files.append(f)
-                if not has_combined_b0:
+                if not has_b0:
                     measure_files[0].append(f)
         else:
-            if not measure_only and not has_combined_detect:
+            if not measure_only and not has_detect:
                 detect_files.append(f)
-            if not detect_only and 0 in batches and not _cache_covers(entry, f, batch0_hashes):
-                measure_files[0].append(f)
+            if not detect_only and 0 in batches:
+                m0_out = measure_out(source, 0)
+                has_b0 = _cache_covers(entry, f, batch0_hashes) or (
+                    not measure_only and _out_covers(
+                        m0_out, measure_idx[0], f, batch0_qids, changed_after=batch_changed[0]
+                    )
+                )
+                if not has_b0:
+                    measure_files[0].append(f)
 
         if not detect_only:
             for b in batches:
-                if b != 0:
+                if b == 0:
+                    continue
+                mb_out = measure_out(source, b)
+                has_b = _cache_covers(entry, f, batch_hashes[b]) or (
+                    not measure_only and _out_covers(
+                        mb_out, measure_idx[b], f, set(batch_hashes[b]), changed_after=batch_changed[b]
+                    )
+                )
+                if not has_b:
                     measure_files[b].append(f)
 
     jobs = []
@@ -249,8 +362,9 @@ def plan_source_jobs(source, files, batches, detect_only=False, measure_only=Fal
             "source": source,
             "label": "detecting where you steered the agent",
             "questions_arg": steering_arg(),
-            "out": detect_out(source),
+            "out": d_out,
             "files": detect_files,
+            "qhashes": st_hashes,
         })
     if not detect_only:
         for b, qs in sorted(batches.items()):
@@ -264,25 +378,45 @@ def plan_source_jobs(source, files, batches, detect_only=False, measure_only=Fal
                     "questions_arg": batch_arg(b, qs),
                     "out": measure_out(source, b),
                     "files": mfiles,
+                    "qhashes": batch_hashes[b],
                 })
     return jobs
 
 
-def partition_by_size(files, large_mb):
-    """Split files into (regular, large) tiers, each sorted smallest-first."""
+def partition_by_size(files, large_mb, source="claude-code", out_path=None, no_thinking=False):
+    """Split files into (regular, large, used_payload_size) tiers, each sorted smallest-first.
+
+    Preserves existing segmentation mode in `out_path` so previously answered whole sessions are
+    never re-split into segments (which would invalidate their cache fingerprints).
+    """
     if not large_mb or large_mb <= 0:
-        return list(files), []
+        return list(files), [], False
     limit_bytes = int(large_mb * 1024 * 1024)
+    existing = _answered_index(out_path) if out_path else {}
     regular, large = [], []
+    used_payload = False
     for f in files:
-        try:
-            sz = f.stat().st_size
-        except OSError:
-            sz = 0
+        prev = existing.get(f.stem)
+        if prev and prev["unsegmented"] and not prev["segmented"]:
+            try:
+                sz = f.stat().st_size
+            except OSError:
+                sz = 0
+            regular.append((sz, f))
+            continue
+        if prev and prev["segmented"] and not prev["unsegmented"]:
+            try:
+                sz = f.stat().st_size
+            except OSError:
+                sz = 0
+            large.append((sz, f))
+            continue
+        sz, is_payload = payload_size_bytes(source, f, limit_bytes, no_thinking=no_thinking)
+        used_payload = used_payload or is_payload
         (large if sz > limit_bytes else regular).append((sz, f))
     regular.sort(key=lambda pair: pair[0])
     large.sort(key=lambda pair: pair[0])
-    return [f for _, f in regular], [f for _, f in large]
+    return [f for _, f in regular], [f for _, f in large], used_payload
 
 
 def run(source, questions_arg, out, files=None, exclude=None, dry_run=False, yes=False,
@@ -353,7 +487,10 @@ def run_job(job, dry_run=False, yes=False, concurrency=None, no_thinking=False,
     cfg = config.load()
     l_mb = cfg.get("large_session_mb", 5.0) if large_mb is None else large_mb
     l_turns = int(cfg.get("large_session_turns", 10) if large_turns is None else large_turns)
-    regular, large = partition_by_size(job["files"], l_mb)
+    eff_no_thinking = bool(no_thinking or cfg.get("no_thinking"))
+    regular, large, used_payload = partition_by_size(
+        job["files"], l_mb, source=job["source"], out_path=job["out"], no_thinking=eff_no_thinking
+    )
     chunks = []
     if capture_output:
         chunks.append("\n== %s: %s ==\n" % (job["source"], job["label"]))
@@ -376,8 +513,9 @@ def run_job(job, dry_run=False, yes=False, concurrency=None, no_thinking=False,
         failures += rc != 0
 
     if large:
-        note = "(auto-chunking %d oversized session(s) > %.1f MB into %d-turn segments)\n" % (
-            len(large), l_mb, l_turns
+        basis = "upload payload" if used_payload else "raw file size"
+        note = "(auto-chunking %d session(s) with %s > %.1f MB into %d-turn segments)\n" % (
+            len(large), basis, l_mb, l_turns
         )
         if capture_output:
             chunks.append(note)
@@ -396,8 +534,8 @@ def run_job(job, dry_run=False, yes=False, concurrency=None, no_thinking=False,
             rc = res
         failures += rc != 0
 
-    if not dry_run and job["kind"] == "combined":
-        record_combined_cache(job["source"], job["files"], job["out"], job["qhashes"])
+    if not dry_run and job["kind"] == "combined" and job.get("qhashes"):
+        record_scan_cache(job["source"], job["files"], job["out"], job["qhashes"])
 
     if capture_output:
         return failures, "".join(chunks)

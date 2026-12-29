@@ -134,15 +134,120 @@ def is_flagged(qid, v):
     return False
 
 
-def _quotes(v, n=3):
+_SECRET_RE = re.compile(
+    r"(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9._-]{16,}|"
+    r"AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[0-9A-Za-z-]{10,})"
+)
+
+
+def _extract_jsonl_line_text(file_path, lineno):
+    if not file_path or not lineno or lineno < 1:
+        return ""
+    p = Path(file_path)
+    if not p.is_file():
+        return ""
+    try:
+        with open(p, encoding="utf-8", errors="replace") as f:
+            raw = None
+            for idx, line in enumerate(f, 1):
+                if idx == lineno:
+                    raw = line
+                    break
+        if not raw:
+            return ""
+        d = json.loads(raw)
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(d, dict):
+        return ""
+
+    texts = []
+
+    def _collect(obj):
+        if isinstance(obj, str) and obj.strip():
+            texts.append(obj)
+        elif isinstance(obj, list):
+            for item in obj:
+                if isinstance(item, dict) and item.get("type") in ("text", "input_text", "output_text"):
+                    t = item.get("text")
+                    if isinstance(t, str) and t.strip():
+                        texts.append(t)
+                elif isinstance(item, str) and item.strip():
+                    texts.append(item)
+
+    msg = d.get("message")
+    if isinstance(msg, dict):
+        _collect(msg.get("content"))
+    payload = d.get("payload")
+    if isinstance(payload, dict):
+        _collect(payload.get("content"))
+        if isinstance(payload.get("text"), str):
+            texts.append(payload["text"])
+        if isinstance(payload.get("message"), str):
+            texts.append(payload["message"])
+    if isinstance(d.get("text"), str):
+        texts.append(d["text"])
+    return re.sub(r"\s+", " ", " ".join(texts)).strip()
+
+
+def _expand_short_quote(quote, file_path, lineno, max_len=260):
+    if not quote or len(quote) >= 40 or not file_path or not lineno:
+        return quote
+    full = _extract_jsonl_line_text(file_path, lineno)
+    if not full or len(full) <= len(quote):
+        return quote
+    pos = full.find(quote)
+    if pos < 0:
+        pos = full.lower().find(quote.lower())
+    if pos < 0:
+        return quote
+    # Expand to surrounding sentence / clause boundaries, capped to max_len
+    start = max(0, pos - 110)
+    end = min(len(full), pos + len(quote) + 150)
+    if start > 0:
+        sent_l = max(full.rfind(". ", start, pos), full.rfind("? ", start, pos), full.rfind("! ", start, pos))
+        if sent_l >= 0:
+            start = sent_l + 2
+        else:
+            sp = full.find(" ", start, pos)
+            if sp > start:
+                start = sp + 1
+    if end < len(full):
+        candidates = [c for c in (full.find(". ", pos + len(quote), end),
+                                  full.find("? ", pos + len(quote), end),
+                                  full.find("! ", pos + len(quote), end)) if c >= 0]
+        if candidates:
+            end = min(candidates) + 1
+        else:
+            sp = full.rfind(" ", pos + len(quote), end)
+            if sp > pos + len(quote):
+                end = sp
+    expanded = full[start:end].strip()
+    if len(expanded) > max_len:
+        expanded = expanded[:max_len].rstrip()
+    expanded = _SECRET_RE.sub("[REDACTED]", expanded)
+    return expanded if len(expanded) > len(quote) else quote
+
+
+def _quotes(v, n=3, file_path=None):
     out = []
     for e in sorted(v.get("evidence") or [], key=lambda e: -e.get("score", 0)):
-        w = (e.get("where") or [None])[0] or {}
-        q = re.sub(r"\s+", " ", (w.get("quote") or e.get("text") or "")).strip()
-        if not q:
+        where_list = [w for w in (e.get("where") or []) if isinstance(w, dict)]
+        best_w = {}
+        best_q = ""
+        for w in where_list:
+            cand = re.sub(r"\s+", " ", (w.get("quote") or "")).strip()
+            if len(cand) > len(best_q):
+                best_q = cand
+                best_w = w
+        if not best_q:
+            best_w = where_list[0] if where_list else {}
+            best_q = re.sub(r"\s+", " ", (e.get("text") or "")).strip()
+        if not best_q:
             continue
-        out.append({"quote": q[:400], "line": w.get("line"), "timestamp": w.get("timestamp"),
-                    "role": w.get("role"), "message": w.get("message")})
+        best_q = _expand_short_quote(best_q, file_path, best_w.get("line"))
+        out.append({"quote": best_q[:400], "line": best_w.get("line"), "timestamp": best_w.get("timestamp"),
+                    "role": best_w.get("role"), "message": best_w.get("message")})
         if len(out) >= n:
             break
     return out
@@ -164,16 +269,40 @@ def rebuild_signals():
                 continue
             sid = signal_id(r["_source"], r["session"], r.get("segment"), qid)
             facts = cache.get(session_key(r["_source"], r["session"]), {})
+            fpath = r.get("file") or facts.get("file")
             out[sid] = {
                 "id": sid, "question": qid, "source": r["_source"], "origin": r["_origin"],
                 "session": r["session"], "segment": r.get("segment"), "segments": r.get("segments"),
                 "project": facts.get("project") or r.get("project"), "title": facts.get("title"),
-                "file": r.get("file"), "start": facts.get("start"),
+                "file": fpath, "start": facts.get("start"),
                 "value": v.get("noul", v.get("choice")), "confidence": v.get("confidence"),
-                "quotes": _quotes(v),
+                "quotes": _quotes(v, file_path=fpath),
             }
     write_json("signals.json", out)
     return out
+
+
+def ensure_signals_fresh():
+    """Rebuild signals.json if raven output is newer or short quotes can be expanded from disk."""
+    sig_path = _path("signals.json")
+    base = config.home() / "raven"
+    if not base.is_dir():
+        return signals()
+    raven_files = [f for prefix in ("detect", "capture", "combined") for f in base.glob("*/%s*.jsonl" % prefix)]
+    if not raven_files:
+        return signals()
+    if not sig_path.is_file():
+        return rebuild_signals()
+    sig_mtime = sig_path.stat().st_mtime
+    if any(f.stat().st_mtime > sig_mtime for f in raven_files):
+        return rebuild_signals()
+    cur = signals()
+    if any(
+        s.get("file") and any(q.get("line") and len(q.get("quote") or "") < 40 for q in (s.get("quotes") or []))
+        for s in cur.values()
+    ):
+        return rebuild_signals()
+    return cur
 
 
 def signals():

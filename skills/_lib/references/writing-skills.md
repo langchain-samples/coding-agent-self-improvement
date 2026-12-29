@@ -29,6 +29,10 @@ description: <when to use it>
   follows.
 - **Don't over-generalize.** Scope the rule to what the evidence supports. One session about one
   library does not justify a rule about all libraries.
+- **Don't hardcode transient sandbox or environment limits.** Restrictions like "package installs are
+  blocked", "network is disabled", or "files cannot be deleted" vary by session and change across app
+  updates. Check any environment claim against the current session's real capabilities; prefer
+  "check/ask when blocked" over asserting a restriction is permanent.
 - **End with a "Why this skill exists" section**: the weakness id and one or two short quotes with
   `source · date`. This lets the user judge the skill later. Never include secrets, customer data or
   long transcript excerpts; skills are plain files the user may share.

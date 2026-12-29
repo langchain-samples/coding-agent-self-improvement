@@ -23,7 +23,7 @@ MCP = LIB / "mcp_server.py"
 FAKE = Path(__file__).resolve().parent / "fake_analyzer.py"
 sys.path.insert(0, str(LIB))
 
-from selfimprove import ledger, measure  # noqa: E402
+from selfimprove import ledger, measure, raven  # noqa: E402
 
 
 def _iso(dt):
@@ -294,6 +294,136 @@ class ScanEfficiencyTest(unittest.TestCase):
             if proc.stderr:
                 proc.stderr.close()
             proc.wait(timeout=10)
+
+    def test_06_existing_detect_jsonl_not_requeued_or_resplit(self):
+        # Simulate pre-existing ledger: large session already answered unsegmented in detect.jsonl,
+        # plus one brand-new session, and W-001 exists.
+        self._add_weakness("Legacy weakness")
+        old_id, old_f = self._claude_transcript(pad_bytes=60_000)
+        new_id, new_f = self._claude_transcript(pad_bytes=200)
+        d_out = self.ledger / "raven" / "claude-code" / "detect.jsonl"
+        d_out.parent.mkdir(parents=True, exist_ok=True)
+        st_qids = [
+            "perceived_error", "skill_correction", "durable_preference",
+            "setup_friction", "overclaimed_success", "repeated_instruction",
+        ]
+        d_out.write_text(json.dumps({
+            "source": "claude-code", "session": old_id, "project": "-tmp-demo",
+            "file": str(old_f), "fingerprint": "fp-old", "n_messages": 4,
+            "answers": {q: {"noul": 0.1} for q in st_qids},
+        }) + "\n", encoding="utf-8")
+        # Ensure old_f mtime <= d_out mtime
+        t = d_out.stat().st_mtime - 10
+        os.utime(old_f, (t, t))
+
+        # Running scan: old_f must ONLY go to measure-0 (NOT detect!), new_f must go to 1-pass combined-0
+        self._si("scan", "--host", "codex", "--sources", "claude-code", "--yes", "--large-mb", "0.02")
+        invs = self._invocations()
+        outs = {Path(i["out"]).name: i for i in invs}
+        self.assertNotIn("detect.jsonl", outs, "already-detected unmodified session must not trigger detect pass")
+        self.assertIn("combined-0.jsonl", outs)
+        self.assertEqual(outs["combined-0.jsonl"]["paths"], [str(new_f)])
+        self.assertIn("measure-0.jsonl", outs)
+        self.assertEqual(outs["measure-0.jsonl"]["paths"], [str(old_f)])
+
+        # Also verify partition_by_size keeps an already-unsegmented session in regular even if > large_mb
+        saved = os.environ.get("SELF_IMPROVE_HOME")
+        os.environ["SELF_IMPROVE_HOME"] = str(self.ledger)
+        try:
+            reg, large, _ = raven.partition_by_size([old_f], 0.02, source="claude-code", out_path=d_out)
+            self.assertEqual(reg, [old_f])
+            self.assertEqual(large, [])
+        finally:
+            if saved is None:
+                os.environ.pop("SELF_IMPROVE_HOME", None)
+            else:
+                os.environ["SELF_IMPROVE_HOME"] = saved
+
+    def test_07_payload_size_skips_chunking_raw_bloated_jsonl(self):
+        # Raw file is > 30 KB because of progress/snapshot lines, but converted payload is < 1 KB.
+        d = self.claude / "projects" / "-tmp-bloat"
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / "bloated.jsonl"
+        lines = []
+        for i in range(40):
+            lines.append(json.dumps({"type": "progress", "data": "p" * 1000}))
+        for i, (role, text) in enumerate([
+            ("user", "hi"), ("assistant", "hello"), ("user", "run tests"), ("assistant", "done")
+        ]):
+            lines.append(json.dumps({
+                "type": role, "sessionId": "bloated", "cwd": "/tmp/bloat",
+                "timestamp": "2026-12-01T10:0%d:00.000Z" % i,
+                "message": {"role": role, "content": text},
+            }))
+        f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.assertGreater(f.stat().st_size, 30_000)
+
+        saved_an = os.environ.pop("SELF_IMPROVE_ANALYZER", None)
+        try:
+            reg, large, used_payload = raven.partition_by_size([f], 0.01, source="claude-code")
+            self.assertTrue(used_payload)
+            self.assertEqual(reg, [f])
+            self.assertEqual(large, [])
+        finally:
+            if saved_an is not None:
+                os.environ["SELF_IMPROVE_ANALYZER"] = saved_an
+
+    def test_08_short_quote_expansion_and_pack_hides_unverified(self):
+        saved = os.environ.get("SELF_IMPROVE_HOME")
+        os.environ["SELF_IMPROVE_HOME"] = str(self.ledger)
+        try:
+            d = self.claude / "projects" / "-tmp-q"
+            d.mkdir(parents=True, exist_ok=True)
+            f = d / "quote-sess.jsonl"
+            lines = [
+                json.dumps({"type": "user", "sessionId": "quote-sess", "cwd": "/tmp/q",
+                            "timestamp": "2026-12-01T10:00:00.000Z",
+                            "message": {"role": "user", "content": "Start working."}}),
+                json.dumps({"type": "user", "sessionId": "quote-sess", "cwd": "/tmp/q",
+                            "timestamp": "2026-12-01T10:01:00.000Z",
+                            "message": {"role": "user", "content": "Please always follow our lint rules before opening a PR."}}),
+            ]
+            f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            out_dir = ledger.raven_dir("claude-code")
+            rec = {
+                "source": "claude-code", "session": "quote-sess", "project": "-tmp-q",
+                "file": str(f), "fingerprint": "fp-q", "n_messages": 2,
+                "answers": {
+                    # Single-word span "follow" in where[1] while where[0] has quote=None
+                    "durable_preference": {
+                        "noul": 0.92,
+                        "evidence": [{"score": 0.9, "where": [
+                            {"line": 2, "role": "user", "quote": None},
+                            {"line": 2, "role": "user", "quote": "follow"},
+                        ]}],
+                    },
+                    # Unverified signal with empty evidence
+                    "overclaimed_success": {"noul": 0.85, "evidence": []},
+                },
+            }
+            (out_dir / "detect.jsonl").write_text(json.dumps(rec) + "\n", encoding="utf-8")
+
+            sigs = ledger.rebuild_signals()
+            by_q = {s["question"]: s for s in sigs.values()}
+            self.assertIn("always follow our lint rules", by_q["durable_preference"]["quotes"][0]["quote"])
+            self.assertEqual(by_q["overclaimed_success"]["quotes"], [])
+        finally:
+            if saved is None:
+                os.environ.pop("SELF_IMPROVE_HOME", None)
+            else:
+                os.environ["SELF_IMPROVE_HOME"] = saved
+
+        # Default pack hides unverified signal and shows expanded quote
+        p_def = self._si("pack").stdout
+        self.assertIn("always follow our lint rules", p_def)
+        self.assertIn("Hiding 1 unverified signal(s)", p_def)
+        self.assertNotIn("overclaimed_success", p_def)
+
+        # pack --all shows both, with verified quoted signal included
+        p_all = self._si("pack", "--all").stdout
+        self.assertIn("overclaimed_success", p_all)
+        self.assertIn("(no quote returned: unverified)", p_all)
 
 
 if __name__ == "__main__":

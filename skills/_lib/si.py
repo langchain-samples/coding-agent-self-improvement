@@ -320,7 +320,7 @@ def _weakness_lines():
 
 
 def _pack(session=None, weakness=None, include_all=False, max_n=60, file=None):
-    sig = ledger.signals()
+    sig = ledger.ensure_signals_fresh()
     asg = ledger.assignments()
     rows = list(sig.values())
     if file:
@@ -331,13 +331,20 @@ def _pack(session=None, weakness=None, include_all=False, max_n=60, file=None):
         rows = [s for s in rows if asg.get(s["id"]) == weakness]
     elif not include_all:
         rows = [s for s in rows if s["id"] not in asg]
-    rows.sort(key=lambda s: (s.get("start") or ""), reverse=True)
+    hidden_unverified = 0
+    if not include_all and not weakness:
+        verified = [s for s in rows if s.get("quotes")]
+        hidden_unverified = len(rows) - len(verified)
+        rows = verified
+    rows.sort(key=lambda s: (bool(s.get("quotes")), s.get("start") or ""), reverse=True)
     total = len(rows)
     rows = rows[:max_n]
     print("## Existing weaknesses\n")
     print("\n".join(_weakness_lines()) or "(none yet)")
     what = "Signals for %s" % weakness if weakness else ("Signals" if include_all else "Unassigned signals")
     print("\n## %s (%d shown of %d)\n" % (what, len(rows), total))
+    if hidden_unverified:
+        print("(Hiding %d unverified signal(s) with no evidence quote; pass --all to inspect.)\n" % hidden_unverified)
     by_q = {}
     for s in rows:
         by_q.setdefault(s["question"], []).append(s)
