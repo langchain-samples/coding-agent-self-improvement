@@ -27,14 +27,21 @@ body {
 .wrap { max-width: 640px; margin: 0 auto; padding: 56px 24px 72px; }
 h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.015em; margin: 0 0 8px; }
 h2 { font-size: 18px; font-weight: 600; margin: 0 0 8px; }
-.quiet { color: var(--muted); font-size: 14px; margin: 0 0 24px; }
+.quiet { color: var(--muted); font-size: 14px; margin: 0 0 18px; }
 .card {
   background: var(--surface); border: 1px solid var(--divider); border-radius: var(--radius);
   padding: 22px 24px; margin-bottom: 18px;
 }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.tabs { display: inline-flex; gap: 4px; padding: 4px; background: var(--soft); border-radius: 10px; margin-bottom: 14px; }
+.tab {
+  appearance: none; border: 0; background: transparent; color: var(--muted); font-size: 14px;
+  font-weight: 600; padding: 7px 14px; border-radius: 8px; cursor: pointer;
+}
+.tab.active { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+.field-label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 6px; }
 input[type="password"], input[type="text"] {
-  flex: 1 1 260px; font: 15px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  flex: 1 1 260px; width: 100%; font: 15px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
   padding: 10px 12px; border-radius: 10px; border: 1px solid var(--divider);
   background: var(--bg); color: var(--ink);
 }
@@ -66,19 +73,29 @@ ul.sources li { display: flex; justify-content: space-between; padding: 6px 0; b
 ul.sources li:last-child { border-bottom: 0; }
 a { color: var(--accent); text-underline-offset: 3px; }
 .footer { display: flex; justify-content: space-between; align-items: center; margin-top: 24px; font-size: 14px; color: var(--muted); }
+.hidden { display: none; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>Self-improvement setup</h1>
-  <p class="quiet">This page runs privately on your computer (127.0.0.1 only). Keys saved here stay in <code>~/.coding-agent-self-improvement/openrouter.key</code> with 0600 permissions and are never written to chat transcripts.</p>
+  <p class="quiet">This page runs privately on your computer (127.0.0.1 only). Keys saved here stay under <code>~/.coding-agent-self-improvement/</code> with 0600 permissions and are never written to chat transcripts.</p>
 
   <div class="card">
-    <h2>1. OpenRouter API key <span id="key-pill" class="pill">Checking…</span></h2>
-    <p class="quiet">Used by LangChain’s <code>raven-1</code> trajectory model to find where you had to steer your agent. Get a key at <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer">openrouter.ai/settings/keys</a>.</p>
+    <h2>1. API key for <code>raven-1</code> <span id="key-pill" class="pill">Checking…</span></h2>
+    <div class="tabs" role="tablist" aria-label="API key provider">
+      <button id="tab-openrouter" class="tab active" type="button" role="tab" aria-selected="true">OpenRouter</button>
+      <button id="tab-langsmith" class="tab" type="button" role="tab" aria-selected="false">LangSmith</button>
+    </div>
+    <p id="hint-openrouter" class="quiet">Paste an OpenRouter API key (<code>sk-or-...</code>) to call LangChain’s <code>raven-1</code> model. Get one at <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer">openrouter.ai/settings/keys</a>.</p>
+    <p id="hint-langsmith" class="quiet hidden">Paste a LangSmith API key (<code>lsv2_pt_...</code> or <code>lsv2_sk_...</code>) from a LangSmith workspace with <code>raven-1</code> enabled in <strong>Settings &gt; AI Features</strong> (US LLM Gateway). Get one at <a href="https://smith.langchain.com/settings" target="_blank" rel="noopener noreferrer">smith.langchain.com/settings</a>.</p>
     <div class="row">
       <input id="key-input" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-...">
       <button id="save-key" class="primary" type="button">Save key</button>
+    </div>
+    <div id="ws-wrap" class="hidden">
+      <label class="field-label" for="ws-input">LangSmith Workspace ID (optional — only needed for multi-workspace service keys)</label>
+      <input id="ws-input" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. 12345678-1234-1234-1234-123456789abc">
     </div>
     <div id="key-msg" class="msg"></div>
   </div>
@@ -97,7 +114,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
   </div>
 
   <div class="footer">
-    <span>Once saved, return to Cowork and tell Claude you’re ready.</span>
+    <span>Once saved, return to your agent and continue.</span>
     <a id="dashboard-link" href="#">Open learned skills</a>
   </div>
 </div>
@@ -106,6 +123,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 const BOOT = JSON.parse(document.getElementById("setup-data").textContent);
 const TOKEN = BOOT.token;
 document.getElementById("dashboard-link").href = "/?t=" + encodeURIComponent(TOKEN);
+let activeProvider = (BOOT.status && BOOT.status.key_provider === "langsmith") ? "langsmith" : "openrouter";
 
 function setMsg(id, text, cls) {
   const el = document.getElementById(id);
@@ -113,14 +131,42 @@ function setMsg(id, text, cls) {
   el.className = "msg" + (cls ? " " + cls : "");
 }
 
+function setProvider(p) {
+  activeProvider = (p === "langsmith") ? "langsmith" : "openrouter";
+  const isLS = activeProvider === "langsmith";
+  document.getElementById("tab-openrouter").classList.toggle("active", !isLS);
+  document.getElementById("tab-openrouter").setAttribute("aria-selected", String(!isLS));
+  document.getElementById("tab-langsmith").classList.toggle("active", isLS);
+  document.getElementById("tab-langsmith").setAttribute("aria-selected", String(isLS));
+  document.getElementById("hint-openrouter").classList.toggle("hidden", isLS);
+  document.getElementById("hint-langsmith").classList.toggle("hidden", !isLS);
+  document.getElementById("ws-wrap").classList.toggle("hidden", !isLS);
+  document.getElementById("key-input").placeholder = isLS ? "lsv2_pt_... or lsv2_sk_..." : "sk-or-v1-...";
+}
+
+document.getElementById("tab-openrouter").addEventListener("click", () => setProvider("openrouter"));
+document.getElementById("tab-langsmith").addEventListener("click", () => setProvider("langsmith"));
+
+// Auto-switch provider tab if the user pastes a recognizable key prefix.
+document.getElementById("key-input").addEventListener("input", (ev) => {
+  const v = (ev.target.value || "").trim();
+  if (v.startsWith("lsv2_")) setProvider("langsmith");
+  else if (v.startsWith("sk-or-")) setProvider("openrouter");
+});
+
 function renderStatus(st) {
   const pill = document.getElementById("key-pill");
   if (st.key_configured) {
-    pill.textContent = "Saved (" + st.key_source + ")";
+    const label = st.key_provider === "langsmith" ? "LangSmith" : "OpenRouter";
+    pill.textContent = "Saved: " + label + " (" + st.key_source + ")";
     pill.className = "pill good";
   } else {
-    pill.textContent = "Missing";
+    pill.textContent = "Required";
     pill.className = "pill need";
+  }
+  const wsInput = document.getElementById("ws-input");
+  if (st.langsmith_workspace_id && !wsInput.value) {
+    wsInput.value = st.langsmith_workspace_id;
   }
   const ul = document.getElementById("sources-list");
   ul.textContent = "";
@@ -161,17 +207,21 @@ document.getElementById("save-key").addEventListener("click", async () => {
   const input = document.getElementById("key-input");
   const key = input.value.trim();
   if (!key) {
-    setMsg("key-msg", "Paste your OpenRouter API key first.", "err");
+    setMsg("key-msg", "Paste your OpenRouter or LangSmith API key first.", "err");
     return;
+  }
+  const payload = { key, provider: activeProvider };
+  if (activeProvider === "langsmith") {
+    payload.workspace_id = document.getElementById("ws-input").value.trim();
   }
   const btn = document.getElementById("save-key");
   btn.disabled = true;
   setMsg("key-msg", "Saving…");
   try {
-    const { data } = await api("/api/setup/key", { key });
+    const { data } = await api("/api/setup/key", payload);
     if (data.ok) {
       input.value = "";
-      setMsg("key-msg", data.message || "Saved. Return to Cowork and continue.", "ok");
+      setMsg("key-msg", data.message || "Saved. Return to your agent and continue.", "ok");
       if (data.status) renderStatus(data.status);
     } else {
       setMsg("key-msg", data.message || "Could not save key.", "err");
@@ -219,6 +269,7 @@ document.getElementById("export-file").addEventListener("change", async (ev) => 
   ev.target.value = "";
 });
 
+setProvider(activeProvider);
 renderStatus(BOOT.status);
 </script>
 </body>

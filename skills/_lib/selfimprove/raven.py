@@ -450,17 +450,24 @@ def run(source, questions_arg, out, files=None, exclude=None, dry_run=False, yes
     env = dict(os.environ)
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
-    key, where = config.openrouter_key()
-    if key and not dry_run:
-        bad = config.key_problem(key)
-        if bad:
-            msg = "Not sending anything: the OpenRouter key from %s looks wrong: %s.\n" % (where, bad)
+    creds = config.raven_credentials()
+    if creds["key"] and not dry_run:
+        if creds["problem"]:
+            label = "LangSmith" if creds["provider"] == "langsmith" else "OpenRouter"
+            msg = "Not sending anything: the %s key from %s looks wrong: %s.\n" % (
+                label, creds["where"], creds["problem"]
+            )
             if capture_output:
                 return 2, msg
             sys.stdout.write(msg)
             return 2
-    if key:
-        env["OPENROUTER_API_KEY"] = key
+        env["RAVEN_PROVIDER"] = creds["provider"]
+        if creds["provider"] == "langsmith":
+            env["LANGSMITH_API_KEY"] = creds["key"]
+            if creds.get("workspace_id"):
+                env["LANGSMITH_WORKSPACE_ID"] = creds["workspace_id"]
+        else:
+            env["OPENROUTER_API_KEY"] = creds["key"]
     kw = {}
     if os.name == "nt":
         kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)

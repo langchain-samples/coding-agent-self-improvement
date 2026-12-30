@@ -42,6 +42,8 @@ if sys.version_info < (3, 8):
 
 URL = "https://openrouter.ai/api/v1/decisions"
 MODEL = "langchain/raven-1"
+LANGSMITH_URL = "https://gateway.smith.langchain.com/v1/systemone"
+LANGSMITH_MODEL = "raven-1"
 MAX_BYTES = 38 * 1024 * 1024  # API request limit is 40 MB
 EXAMPLES = Path(__file__).resolve().parent.parent / "questions" / "examples.json"
 
@@ -433,13 +435,34 @@ def validate_questions(q):
 # --------------------------------------------------------------------------
 # OpenRouter call
 # --------------------------------------------------------------------------
-def call_raven(state, questions, key, retries=4):
-    body = json.dumps({"model": MODEL, "state": state, "questions": questions}).encode()
+def resolve_provider():
+    """Return (provider, key, workspace_id) from environment variables."""
+    pref = (os.environ.get("RAVEN_PROVIDER") or "").strip().lower()
+    or_key = (os.environ.get("OPENROUTER_API_KEY") or "").strip()
+    ls_key = (os.environ.get("LANGSMITH_GATEWAY_API_KEY") or os.environ.get("LANGSMITH_API_KEY") or "").strip()
+    ws_id = (os.environ.get("LANGSMITH_WORKSPACE_ID") or os.environ.get("LANGSMITH_TENANT_ID") or "").strip() or None
+    if pref == "langsmith":
+        return "langsmith", ls_key, ws_id
+    if pref == "openrouter":
+        return "openrouter", or_key, None
+    if or_key:
+        return "openrouter", or_key, None
+    if ls_key:
+        return "langsmith", ls_key, ws_id
+    return "openrouter", "", None
+
+
+def call_raven(state, questions, key, retries=4, provider="openrouter", workspace_id=None):
+    is_ls = (provider == "langsmith")
+    url = LANGSMITH_URL if is_ls else URL
+    model = LANGSMITH_MODEL if is_ls else MODEL
+    body = json.dumps({"model": model, "state": state, "questions": questions}).encode()
     if len(body) > MAX_BYTES:
         raise ValueError("request too large (%.1f MB)" % (len(body) / 1e6))
-    req = urllib.request.Request(
-        URL, data=body, headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"}
-    )
+    headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
+    if is_ls and workspace_id:
+        headers["X-Tenant-Id"] = workspace_id
+    req = urllib.request.Request(url, data=body, headers=headers)
     for attempt in range(retries + 1):
         try:
             with urllib.request.urlopen(req, timeout=300) as r:
@@ -449,7 +472,15 @@ def call_raven(state, questions, key, retries=4):
             if e.code in (429, 500, 502, 503, 504) and attempt < retries:
                 time.sleep(2 ** attempt)
                 continue
-            raise RuntimeError("HTTP %d: %s" % (e.code, text))
+            hint = ""
+            if is_ls:
+                if e.code == 404:
+                    hint = " (Check that raven-1 is turned on in LangSmith Settings > AI Features on a Plus+ plan.)"
+                elif e.code == 403 and "org_scoped_key_requires_workspace" in text:
+                    hint = " (Provide your LangSmith Workspace ID on the setup page or set LANGSMITH_WORKSPACE_ID.)"
+                elif e.code == 403 and "gateway:invoke" in text:
+                    hint = " (Your LangSmith API key role needs gateway:invoke and workspaces:read permissions.)"
+            raise RuntimeError("HTTP %d: %s%s" % (e.code, text, hint))
         except urllib.error.URLError as e:
             if attempt < retries:
                 time.sleep(2 ** attempt)
@@ -716,11 +747,12 @@ def main():
     if a.dry_run or not units:
         return
 
-    key = os.environ.get("OPENROUTER_API_KEY")
+    provider, key, workspace_id = resolve_provider()
     if upload and not key:
-        sys.exit("Set OPENROUTER_API_KEY in your shell (do not paste it into chat).")
+        sys.exit("Set OPENROUTER_API_KEY or LANGSMITH_API_KEY in your shell (do not paste keys into chat).")
     if upload and not a.yes:
-        print("\nThis uploads %d requests from the sessions above to OpenRouter and LangChain's raven-1 service (US)." % len(upload))
+        dest = "LangSmith's LLM Gateway and raven-1 service (US)" if provider == "langsmith" else "OpenRouter and LangChain's raven-1 service (US)"
+        print("\nThis uploads %d requests from the sessions above to %s." % (len(upload), dest))
         if input("Continue? [y/N] ").strip().lower() != "y":
             return
 
@@ -732,7 +764,7 @@ def main():
         if u["fingerprint"] in cache:
             return dict(base, answers=cache[u["fingerprint"]]["answers"], cached=True)
         try:
-            ans = call_raven(u["state"], questions, key)["answers"]
+            ans = call_raven(u["state"], questions, key, provider=provider, workspace_id=workspace_id)["answers"]
             ans = resolve_evidence(ans, u["state"], u["meta"])
             for v in ans.values():
                 for ev in v.get("evidence") or []:

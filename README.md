@@ -65,16 +65,25 @@ After you set the OpenRouter key below, start a new Codex session from that same
 
 ## Set up
 
-You need Python 3.8+ (no packages) and an [OpenRouter](https://openrouter.ai/settings/keys) key. You can enter the key either:
+You need Python 3.8+ (no packages) and **either**:
 
-- **In your browser (easiest, works from Cowork):** run `/study-conversations` (or `python3 skills/_lib/si.py setup`) and paste your key into the private local setup page (`127.0.0.1`). It writes `~/.coding-agent-self-improvement/openrouter.key` with `0600` permissions.
+- An [OpenRouter](https://openrouter.ai/settings/keys) API key (`sk-or-...`), **or**
+- A [LangSmith](https://smith.langchain.com/settings) API key (`lsv2_pt_...` or `lsv2_sk_...`) from a LangSmith workspace whose organization has `raven-1` enabled in **Settings > AI Features** (Plus plan or higher, US LLM Gateway). For a multi-workspace service key with no default workspace, also provide your Workspace ID (`LANGSMITH_WORKSPACE_ID`).
+
+You can enter the key either:
+
+- **In your browser (automatic on first run):** run `/study-conversations` (or `python3 skills/_lib/si.py setup`). If no valid OpenRouter or LangSmith key is configured yet, the private local setup page (`127.0.0.1`) pops open automatically so you can paste your key safely (`0600` permissions under `~/.coding-agent-self-improvement/`).
 - **Or in your own terminal, outside the agent:**
 
 ```bash
 export OPENROUTER_API_KEY=...
+# or, using your LangSmith workspace's raven-1 access:
+export LANGSMITH_API_KEY=...
+# optional (only for multi-workspace service keys):
+# export LANGSMITH_WORKSPACE_ID=...
 ```
 
-Never paste the key into an agent chat. The chat is recorded in the transcripts this plugin uploads.
+Never paste an API key into an agent chat. The chat is recorded in the transcripts this plugin uploads.
 
 Then run `/study-conversations`. Your agent does a dry run first and tells you how many sessions it found and how much it would upload, and asks before sending anything.
 
