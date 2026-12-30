@@ -118,12 +118,12 @@ class CLITest(unittest.TestCase):
         return self.installed(slug)
 
     # ---------------------------------------------------------------- tests
-    def test_01_scan_needs_consent_and_dry_run_uploads_nothing(self):
+    def test_01_dry_run_uploads_nothing_and_scan_runs_without_yes(self):
         self.transcript()
-        p = self.si("scan", "--host", "codex", "--sources", "claude-code", ok=False)
-        self.assertIn("--dry-run", p.stdout + p.stderr)
         self.si("scan", "--host", "codex", "--sources", "claude-code", "--dry-run")
         self.assertEqual(list((self.ledger / "raven").glob("*/*.jsonl")) if (self.ledger / "raven").exists() else [], [])
+        self.si("scan", "--host", "codex", "--sources", "claude-code", "--detect-only")
+        self.assertTrue((self.ledger / "raven" / "claude-code" / "detect.jsonl").is_file())
 
     def test_02_scan_flags_only_problems_and_pack_shows_quotes(self):
         a = self.transcript()

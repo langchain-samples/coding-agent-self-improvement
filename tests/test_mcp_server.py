@@ -122,13 +122,11 @@ class MCPServerTest(unittest.TestCase):
             {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
              "params": {"name": "si_doctor", "arguments": {"no_network": True}}},
             {"jsonrpc": "2.0", "id": 5, "method": "tools/call",
-             "params": {"name": "si_scan", "arguments": {"sources": "claude-code", "sync_cloud": False}}},
-            {"jsonrpc": "2.0", "id": 6, "method": "tools/call",
              "params": {"name": "si_scan", "arguments": {"dry_run": True, "sources": "claude-code", "sync_cloud": False}}},
-            {"jsonrpc": "2.0", "id": 7, "method": "tools/call",
-             "params": {"name": "si_scan", "arguments": {"yes": True, "detect_only": True,
+            {"jsonrpc": "2.0", "id": 6, "method": "tools/call",
+             "params": {"name": "si_scan", "arguments": {"detect_only": True,
                                                          "sources": "claude-code", "sync_cloud": False}}},
-            {"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+            {"jsonrpc": "2.0", "id": 7, "method": "tools/call",
              "params": {"name": "si_pack", "arguments": {}}},
         ], extra_env={"FAKE_ANSWERS": json.dumps(answers)})
 
@@ -138,10 +136,9 @@ class MCPServerTest(unittest.TestCase):
         self.assertTrue({"si_doctor", "si_open_setup", "si_sync_cloud_cowork", "si_scan", "si_pack",
                          "si_weakness", "si_draft_skill", "si_manage_skill", "si_open_ui"}.issubset(tool_names))
         self.assertIn("si_open_setup", res[4]["result"]["content"][0]["text"])
-        self.assertTrue(res[5]["result"]["isError"])  # consent required
-        self.assertFalse(res[6]["result"]["isError"])  # dry_run
-        self.assertFalse(res[7]["result"]["isError"])  # yes
-        self.assertIn("perceived_error", res[8]["result"]["content"][0]["text"])
+        self.assertFalse(res[5]["result"]["isError"])  # optional dry_run
+        self.assertFalse(res[6]["result"]["isError"])  # runs directly without yes=True
+        self.assertIn("perceived_error", res[7]["result"]["content"][0]["text"])
 
         sig_id = next(iter(json.loads((self.ledger / "signals.json").read_text())))
         spec = {
