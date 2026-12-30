@@ -1,18 +1,18 @@
 # Coding agent self-improvement
 
-This plugin finds where you had to steer your coding agent and writes a skill for each recurring weakness. Later runs measure whether the weakness went down. It uses LangChain's [raven-1](https://openrouter.ai/langchain/raven-1) trajectory model to read your local Claude Code, Codex, and Cowork sessions.
+This plugin finds where you had to steer your coding agent and writes a skill for each recurring weakness. Later runs measure whether the weakness went down. It uses LangChain's [raven-1](https://openrouter.ai/langchain/raven-1) trajectory model (via OpenRouter or the LangSmith LLM Gateway) to read your local Claude Code, Codex, and Cowork sessions.
 
-It's a plugin for Claude Code and Codex: a set of skills plus Python scripts that use only the standard library. Nothing is installed until you approve it, and you can edit every skill it writes by hand.
+It's a plugin for Claude Code, Claude Cowork, and Codex: a set of skills plus Python scripts that use only the standard library. Nothing is installed until you approve it, and you can edit every skill it writes by hand.
 
 ## How it works
 
 1. **Detect.** raven-1 answers a fixed set of questions about each session: did the user correct the agent? did the agent claim success without testing? did it trial-and-error the build command? Each answer comes with quotes and the transcript line they came from
 2. **Group.** Your agent reads only those quotes, never the raw transcripts. It files each moment under an existing weakness or opens a new one, such as "Claims tests pass without running them"
-3. **Draft.** For a weakness seen in at least two sessions, the agent drafts a skill. It also writes one raven-1 question that tests for that exact weakness
-4. **Approve.** Drafts are staged. You read the diff, edit it if you like, and approve or reject it
+3. **Draft.** For a weakness seen in at least two sessions, the agent drafts a skill and stages it straight through without mid-run prompts, then opens the local review UI automatically. It also writes one raven-1 question that tests for that exact weakness
+4. **Approve.** Drafts wait in **Waiting for your OK**. You inspect the diff, edit it inline if you like, and approve or reject it — nothing is installed without your explicit OK
 5. **Measure.** Every later run asks each weakness's question about new sessions. It compares how often the weakness shows up before and after the skill was installed, and checks whether the skill loaded at all
 
-raven-1 only answers fixed questions and returns evidence. It writes no text. Grouping and skill writing happen in your own agent (Claude Code or Codex), which is why the plugin runs as skills inside it.
+raven-1 only answers fixed questions and returns evidence. It writes no text. Grouping and skill writing happen in your own agent (Claude Code, Cowork, or Codex), which is why the plugin runs as skills inside it.
 
 ## Commands
 
@@ -21,7 +21,7 @@ raven-1 only answers fixed questions and returns evidence. It writes no text. Gr
 | `/study-conversations` | First pass over your history: detect, group into weaknesses, stage skill drafts, and automatically open the local review UI for you to approve or edit them |
 | `/update-skills` | The same loop, run periodically. Only uploads sessions that are new or changed, re-measures each installed skill, stages updates, and opens the local review UI |
 | `/capture` | Run it right after you correct the agent. Studies the current session turn by turn, finds the moment you steered it, stages a new or updated skill draft, and opens the review UI |
-| `/show-me-what-you-learned` | Opens a local page with the top weaknesses, the evidence for each, the skill written for it, and whether it's working |
+| `/show-me-what-you-learned` | Opens the local review page showing pending skill drafts (**Waiting for your OK**) and **Installed skills**, with inline editing, Claude account sync, and measurement status |
 | `review-learned-skills` | Not a command. Say "approve learned-run-tests-first", "reject that draft", "change the skill to also cover lint", or "use it in Cowork" and your agent handles it |
 | `sync-learned-skills` | Not a command. In Cowork, say "sync my learned skills" and it saves your approved skills to your Claude account |
 
@@ -31,10 +31,18 @@ Under the hood the skills call one script, `skills/_lib/si.py`. The commands you
 
 | Script command | What it does |
 |---|---|
-| `si.py add-to-claude <slug>` | Writes the upload-ready file for a learned skill and shows it in Finder |
+| `si.py setup` | Opens the private local setup page (`127.0.0.1`) to save an API key, sync cloud Cowork sessions, or import a Claude export ZIP |
+| `si.py add-to-claude <slug>` | Writes the upload-ready file for a learned skill and shows it in Finder/Explorer |
 | `si.py added <slug>` | Marks a skill as in your Claude account (only needed if the plugin didn't notice the upload) |
 | `si.py not-added <slug>` | Undoes that and puts the local Claude Code copy back |
 | `si.py skills` | Lists learned skills, their versions, and whether your Claude account has the latest one |
+
+## Prerequisites
+
+- **Python 3.8+** (standard library only — no third-party packages to install).
+- **One of the following** for calling LangChain's `raven-1` trajectory model:
+  - An **[OpenRouter](https://openrouter.ai/settings/keys) API key** (`sk-or-...`), **or**
+  - A **LangSmith organization (org ID) with `raven-1` configured** (enabled by an org admin in **Settings > AI Features**, Plus plan or higher, US LLM Gateway) and a **[LangSmith](https://smith.langchain.com/settings) API key** (`lsv2_pt_...` or `lsv2_sk_...`). If you use a multi-workspace service key with no default workspace, also have your LangSmith Workspace ID (`LANGSMITH_WORKSPACE_ID`) ready.
 
 ## Install
 
@@ -42,7 +50,7 @@ Under the hood the skills call one script, `skills/_lib/si.py`. The commands you
 
 1. In Claude Desktop (**Cowork**), go to **Customize > Plugins** and add the marketplace `langchain-samples/coding-agent-self-improvement` (or upload the repo zip).
 2. The plugin bundles a local stdlib Python MCP server (`.mcp.json`) so `/study-conversations`, `/update-skills`, `/capture`, and `/show-me-what-you-learned` run directly inside Cowork — including cloud Cowork sessions.
-3. Run `/study-conversations`. If you haven't saved an OpenRouter key yet, Claude opens a private local setup page (`127.0.0.1`) in your browser where you can paste your key safely (never in chat), sync cloud Cowork sessions from your signed-in Claude Desktop account (macOS & Windows), or import a Claude `Export data` ZIP.
+3. Run `/study-conversations`. If you haven't saved a valid OpenRouter or LangSmith API key yet, the private local setup page (`127.0.0.1`) pops open automatically in your browser so you can paste your key safely (never in chat), sync cloud Cowork sessions from your signed-in Claude Desktop account (macOS & Windows), or import a Claude `Export data` ZIP.
 4. **Windows note:** `.mcp.json` launches `python3`; ensure `python3` is on your `PATH` (e.g. Python via `winget`, Microsoft Store, or `uv`). Automatic cloud sync reads Claude Desktop's Windows DPAPI + AES-256-GCM cookies (supporting both standard `%APPDATA%\Claude` and MSIX `LocalCache\Roaming\Claude` installs); if a newer Windows Chromium build enables App-Bound Encryption (`v20`), use the setup page's **Import Claude export (.zip / .json)** button instead.
 
 ### Claude Code
@@ -61,31 +69,26 @@ codex plugin marketplace add langchain-samples/coding-agent-self-improvement
 codex plugin add coding-agent-self-improvement@coding-agent-self-improvement
 ```
 
-After you set the OpenRouter key below, start a new Codex session from that same terminal.
+After configuring your OpenRouter or LangSmith API key below, start a new Codex session from that same terminal.
 
 ## Set up
 
-You need Python 3.8+ (no packages) and **either**:
+Provide your OpenRouter or LangSmith API key (see [Prerequisites](#prerequisites)) in either of two ways:
 
-- An [OpenRouter](https://openrouter.ai/settings/keys) API key (`sk-or-...`), **or**
-- A [LangSmith](https://smith.langchain.com/settings) API key (`lsv2_pt_...` or `lsv2_sk_...`) from a LangSmith workspace whose organization has `raven-1` enabled in **Settings > AI Features** (Plus plan or higher, US LLM Gateway). For a multi-workspace service key with no default workspace, also provide your Workspace ID (`LANGSMITH_WORKSPACE_ID`).
-
-You can enter the key either:
-
-- **In your browser (automatic on first run):** run `/study-conversations` (or `python3 skills/_lib/si.py setup`). If no valid OpenRouter or LangSmith key is configured yet, the private local setup page (`127.0.0.1`) pops open automatically so you can paste your key safely (`0600` permissions under `~/.coding-agent-self-improvement/`).
+- **In your browser (automatic on first run):** run `/study-conversations` (or `python3 skills/_lib/si.py setup`). Whenever no valid OpenRouter or LangSmith key is configured yet, the private local setup page (`127.0.0.1`) opens automatically so you can paste your key safely (`0600` permissions under `~/.coding-agent-self-improvement/`).
 - **Or in your own terminal, outside the agent:**
 
 ```bash
 export OPENROUTER_API_KEY=...
-# or, using your LangSmith workspace's raven-1 access:
+# or, using a LangSmith org with raven-1 configured:
 export LANGSMITH_API_KEY=...
-# optional (only for multi-workspace service keys):
+# optional (only for multi-workspace service keys without a default workspace):
 # export LANGSMITH_WORKSPACE_ID=...
 ```
 
 Never paste an API key into an agent chat. The chat is recorded in the transcripts this plugin uploads.
 
-Then run `/study-conversations`. It scans your sessions, groups recurring steering moments into weaknesses, stages skill drafts, and automatically opens the local review UI in your browser so you can review, edit, and approve them (pass `--dry-run` / `dry_run=true` if you want to preview upload sizes first).
+Then run `/study-conversations`. It scans your sessions, groups recurring steering moments into weaknesses, stages skill drafts, and automatically opens the local review UI in your browser so you can inspect, edit, and approve them (pass `--dry-run` / `dry_run=true` if you want to preview upload sizes first).
 
 ## Editing skills by hand
 
@@ -106,10 +109,10 @@ Everything the plugin learns lives in `~/.coding-agent-self-improvement/` (overr
 
 ## Privacy
 
-- Each run **uploads transcripts** (prompts, file contents, tool output) to OpenRouter and to LangChain's raven-1 service, both in the US
+- Each run **uploads transcripts** (prompts, file contents, tool output) to either OpenRouter or LangSmith's US LLM Gateway and to LangChain's raven-1 service (US)
 - Pass `--dry-run` (or `dry_run=true`) anytime if you want to preview session counts and upload sizes before sending; nothing is installed as a skill without your approval
 - Common API keys, tokens, passwords in URLs, and email addresses are redacted before upload. This is a safety net, not a guarantee: passwords in prose, customer data, and proprietary code aren't caught
-- raven-1 is zero data retention per [LangChain's docs](https://docs.langchain.com/langsmith/online-evaluations-trajectory-model). OpenRouter's own data policies also apply
+- raven-1 is zero data retention per [LangChain's docs](https://docs.langchain.com/langsmith/online-evaluations-trajectory-model). OpenRouter's data policies apply when using an OpenRouter key; LangSmith's LLM Gateway logs metadata-only gateway traces by default when using a LangSmith key
 - The UI and the ledger stay on your machine
 
 ## Supported sources
@@ -121,7 +124,7 @@ Everything the plugin learns lives in `~/.coding-agent-self-improvement/` (overr
 | Cowork (local) | Claude app data on the same machine | `local-agent-mode-sessions` |
 | Cowork (cloud) | Synced from signed-in Claude Desktop (macOS & Windows) or imported from a Claude `Export data` ZIP | Cached as Claude Code JSONL under `~/.coding-agent-self-improvement/cache/cowork-cloud/` |
 
-Inside Cowork, the bundled local MCP server (`.mcp.json` → `skills/_lib/mcp_server.py`) runs on your computer so `/study-conversations`, `/update-skills`, `/capture`, and `/show-me-what-you-learned` can read local and cloud transcripts and call `raven-1` via OpenRouter directly from Cowork.
+Inside Cowork, the bundled local MCP server (`.mcp.json` → `skills/_lib/mcp_server.py`) runs on your computer so `/study-conversations`, `/update-skills`, `/capture`, and `/show-me-what-you-learned` can read local and cloud transcripts and call `raven-1` via OpenRouter or the LangSmith LLM Gateway directly from Cowork.
 
 ## Using learned skills in Cowork
 
@@ -135,7 +138,7 @@ When you approve a skill inside Cowork, Claude immediately proposes or saves it 
 4. It proposes/saves each skill that needs syncing verbatim without editing the text.
 5. The plugin marks it in your account and removes its own local Claude Code copy so the skill doesn't load twice. Codex keeps a local copy.
 
-After you edit or update a skill, the copy in your account is older. The page says "Changed since you added it", and `si.py skills` says so too. Say "sync my learned skills" again to update it.
+After you edit or update a skill, the copy in your account is older. The page says "Updated locally · sync to Claude account", and `si.py skills` says so too. Say "sync my learned skills" again to update it.
 
 To have this happen without asking, ask Cowork to make a daily scheduled task that runs "sync my learned skills".
 
@@ -145,7 +148,7 @@ A few honest caveats:
 - The sync skill never deletes anything. If you remove a learned skill that's in your account, delete it yourself in **Customize > Skills**
 - There's no public API for adding skills to a Claude account. Skills created with Anthropic's Skills API stay in the API and don't reach claude.ai
 
-**Fallback: upload by hand.** Click **Add to Claude** on the page, or run `si.py add-to-claude <slug>`. It shows the upload-ready file in Finder. In the Claude desktop app, go to **Customize > Skills > Add > Upload skill** and choose that file. This always works, even if `save_skill` changes.
+**Fallback: upload by hand.** Click **Upload manually** on the page, or run `si.py add-to-claude <slug>`. It shows the upload-ready file in Finder/Explorer. In the Claude desktop app, go to **Customize > Skills > Add > Upload skill** and choose that file. This always works, even if `save_skill` changes.
 
 To move the folder, set `"cowork_folder"` in `~/.coding-agent-self-improvement/config.json`. Set it to `""` to turn the folder off.
 
@@ -167,7 +170,7 @@ These work together. Use memory for facts and preferences, and this plugin for p
 
 ## Credits
 
-The upload, redaction, caching, and evidence resolution come from Harrison Chase's [agent-trace-analyzer](https://github.com/hwchase17/agent-trace-analyzer). It's vendored unmodified at `skills/_lib/vendor/agent-trace-analyzer/` (MIT), with the source commit in `VENDORED.md`. If you only want to ask raven-1 your own questions about your sessions, use that skill directly.
+The upload, redaction, caching, and evidence resolution come from Harrison Chase's [agent-trace-analyzer](https://github.com/hwchase17/agent-trace-analyzer). It's vendored at `skills/_lib/vendor/agent-trace-analyzer/` (MIT, extended with LangSmith LLM Gateway support), with the source commit in `VENDORED.md`. If you only want to ask raven-1 your own questions about your sessions, use that skill directly.
 
 ## Repo layout
 
