@@ -20,6 +20,7 @@ import argparse
 import json
 import os
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -43,24 +44,92 @@ def _date(s):
     return (s or "")[:10] or "?"
 
 
+def _open_setup_page(open_browser=True):
+    """Ensure the private local /setup server is running, write setup-open.html, and optionally open browser."""
+    from selfimprove import server, ui
+    url = server.ensure_running(path="/setup")
+    if not url:
+        return None, None
+    link = config.home() / "ui" / "setup-open.html"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.write_text('<!doctype html><meta http-equiv="refresh" content="0;url=%s">' % url, encoding="utf-8")
+    try:
+        os.chmod(link, 0o600)
+    except OSError:
+        pass
+    if open_browser and not os.environ.get("SELF_IMPROVE_NO_OPEN"):
+        ui.open_url(url)
+    return url, link
+
+
+def _should_enforce_key():
+    """Skip key enforcement only when a custom test fake analyzer is active (unless explicitly requested)."""
+    if os.environ.get("SELF_IMPROVE_REQUIRE_KEY") == "1":
+        return True
+    return not bool(os.environ.get("SELF_IMPROVE_ANALYZER"))
+
+
+def _require_valid_key_or_open_setup(dry_run=False):
+    """Verify a valid OpenRouter or LangSmith key exists; otherwise pop open /setup and stop."""
+    if dry_run or not _should_enforce_key():
+        return
+    creds = config.raven_credentials()
+    if creds["key"] and not creds["problem"]:
+        return
+    url, link = _open_setup_page(open_browser=True)
+    if creds["key"] and creds["problem"]:
+        label = "LangSmith" if creds["provider"] == "langsmith" else "OpenRouter"
+        why = "Your %s API key from %s looks invalid: %s." % (label, creds["where"], creds["problem"])
+    else:
+        why = "No OpenRouter (sk-or-...) or LangSmith (lsv2_...) API key is configured yet."
+    lines = [
+        why,
+        "A valid OpenRouter or LangSmith API key is required before analyzing sessions.",
+    ]
+    if url:
+        lines.append("Opened the private setup page in your browser (127.0.0.1 only) — paste your key there, then continue.")
+        if link:
+            lines.append("If the browser didn't open, open this private local file: %s" % link)
+    else:
+        lines.append("Run `si.py setup --open` (or call si_open_setup) to paste your key privately.")
+    sys.exit("\n".join(lines))
+
+
 # --------------------------------------------------------------------------
 def cmd_doctor(a):
     ok = True
     print("Python %s" % sys.version.split()[0])
-    key, where = config.openrouter_key()
+    creds = config.raven_credentials()
+    key = creds["key"]
+    provider = creds["provider"]
+    where = creds["where"]
+    problem = creds["problem"]
     key_hint = (
-        "NOT FOUND. Run `si.py setup --open` (or call si_open_setup in Cowork) to paste it into a private "
-        "local page, or set OPENROUTER_API_KEY in your environment."
-        if sys.platform == "win32" else
-        "NOT FOUND. Run `si.py setup --open` (or call si_open_setup in Cowork) to paste it into a private "
-        "local page, or in your own terminal run: pbpaste > %s && chmod 600 %s"
-        % (config.home() / "openrouter.key", config.home() / "openrouter.key")
+        "NOT FOUND. Run `si.py setup --open` (or call si_open_setup in Cowork) to paste an OpenRouter "
+        "(sk-or-...) or LangSmith (lsv2_...) key into the private local page, or set OPENROUTER_API_KEY "
+        "or LANGSMITH_API_KEY in your environment."
     )
-    print("OpenRouter key: %s" % ("found (%s)" % where if key else key_hint))
-    if key and config.key_problem(key):
-        print("  but it looks wrong: %s. Re-enter it via `si.py setup --open`." % config.key_problem(key))
-        key = None
-    ok &= bool(key)
+    if key and not problem:
+        label = "LangSmith" if provider == "langsmith" else "OpenRouter"
+        extra = ""
+        if provider == "langsmith" and creds.get("workspace_id"):
+            extra = ", workspace %s" % creds["workspace_id"]
+        print("API key: found (%s, %s%s)" % (label, where, extra))
+    elif key and problem:
+        label = "LangSmith" if provider == "langsmith" else "OpenRouter"
+        print("API key: INVALID (%s from %s: %s). Re-enter it via `si.py setup --open` (or si_open_setup)." % (
+            label, where, problem
+        ))
+        ok = False
+    else:
+        print("API key: %s" % key_hint)
+        ok = False
+    if not ok and _should_enforce_key():
+        url, link = _open_setup_page(open_browser=True)
+        if url:
+            print("  Opened the private setup page in your browser so you can paste an OpenRouter or LangSmith API key.")
+            if link:
+                print("  Fallback local link: %s" % link)
     host = _host(a)
     print("Running in: %s" % (host or "unknown (pass --host)"))
     print("Ledger: %s" % config.home())
@@ -101,29 +170,29 @@ def cmd_doctor(a):
     if cw:
         print("  %-13s %s (Claude account sync folder)" % ("cowork-folder", cw))
     if not getattr(a, "no_network", False):
+        if provider == "langsmith" and not problem:
+            host_label, probe_url = "gateway.smith.langchain.com", "https://gateway.smith.langchain.com/v1/systemone"
+        else:
+            host_label, probe_url = "openrouter.ai", "https://openrouter.ai/api/v1/models"
         try:
-            urllib.request.urlopen("https://openrouter.ai/api/v1/models", timeout=8)
-            print("\nopenrouter.ai: reachable")
+            urllib.request.urlopen(probe_url, timeout=8)
+            print("\n%s: reachable" % host_label)
+        except urllib.error.HTTPError:
+            # An HTTP response (e.g. 401/403/405 on GET) proves TLS/network reachability.
+            print("\n%s: reachable" % host_label)
         except Exception as e:  # noqa: BLE001
             ok = False
-            print("\nopenrouter.ai: NOT reachable (%s). Inside a sandbox, allow the domain or run from your own terminal."
-                  % type(e).__name__)
+            print("\n%s: NOT reachable (%s). Inside a sandbox, allow the domain or run from your own terminal."
+                  % (host_label, type(e).__name__))
     print("\n" + ("Ready." if ok else "Fix the items above before a real run."))
 
 
 def cmd_setup(a):
-    from selfimprove import server, ui
-    url = server.ensure_running(path="/setup")
+    url, link = _open_setup_page(open_browser=getattr(a, "open", True))
     if not url:
         sys.exit("Could not start the local setup server. See %s" % (config.home() / "ui" / "server.log"))
-    link = config.home() / "ui" / "setup-open.html"
-    link.parent.mkdir(parents=True, exist_ok=True)
-    link.write_text('<!doctype html><meta http-equiv="refresh" content="0;url=%s">' % url, encoding="utf-8")
-    os.chmod(link, 0o600)
-    if getattr(a, "open", True):
-        ui.open_url(url)
     print("Opened the private setup page in your browser (127.0.0.1 only).")
-    print("Paste your OpenRouter API key there (it is saved with 0600 permissions and never enters chat).")
+    print("Paste an OpenRouter (sk-or-...) or LangSmith (lsv2_...) API key there (saved with 0600 permissions, never enters chat).")
     print("If the browser didn't open, open this private local file: %s" % link)
 
 
@@ -192,6 +261,7 @@ def _maybe_sync_cloud(requested_sources, no_sync_cloud=False):
 def cmd_scan(a):
     import concurrent.futures
 
+    _require_valid_key_or_open_setup(dry_run=a.dry_run)
     host = _host(a)
     req_srcs = [s.strip() for s in a.sources.split(",") if s.strip()] if a.sources else None
     if req_srcs:
@@ -278,6 +348,7 @@ def _find_session(src, prefix):
 
 
 def cmd_capture(a):
+    _require_valid_key_or_open_setup(dry_run=a.dry_run)
     host = _host(a)
     src = a.source or host
     if not src:

@@ -14,8 +14,10 @@ means `python3 <skill-dir>/../_lib/si.py` with `--host claude-code` or `--host c
 
 ## Hard rules
 
-- **Never ask for the OpenRouter key in chat.** If it is unset, call `si_open_setup` (or run `si setup`)
-  to open the private local setup page so the user can paste it safely outside chat.
+- **Never ask for an API key in chat.** Either an OpenRouter (`sk-or-...`) or LangSmith
+  (`lsv2_...`) API key works. If neither valid key is configured, the private local setup page
+  opens automatically (or call `si_open_setup` / `si setup`) so the user can paste it safely
+  outside chat before continuing.
 - **Watch for secrets in this session.** This uploads the current session, including anything pasted
   into it. If the user pasted a secret here, warn them and stop.
 - **Work from the tool/script output.** Your own memory of the session may be compacted, but the transcript is not.

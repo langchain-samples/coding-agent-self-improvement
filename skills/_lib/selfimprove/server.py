@@ -42,12 +42,24 @@ def _url(port, token, path="/"):
 
 def setup_status():
     """Current key & source counts for the local setup page (never includes any secret)."""
-    key, where = config.openrouter_key()
-    valid = bool(key and not config.key_problem(key))
+    creds = config.raven_credentials()
+    valid = bool(creds["key"] and not creds["problem"])
+    or_key, _ = config.openrouter_key()
+    ls_key, _ = config.langsmith_key()
     src_counts = {s: len(sources.list_files(s)) for s in sources.SOURCES}
+    key_source = None
+    if valid:
+        if creds["where"] == "environment":
+            key_source = "environment"
+        else:
+            key_source = "langsmith.key" if creds["provider"] == "langsmith" else "openrouter.key"
     return {
         "key_configured": valid,
-        "key_source": ("environment" if where == "environment" else "openrouter.key") if valid else None,
+        "key_provider": creds["provider"] if valid else None,
+        "key_source": key_source,
+        "openrouter_configured": bool(or_key and not config.key_problem(or_key)),
+        "langsmith_configured": bool(ls_key and not config.langsmith_key_problem(ls_key)),
+        "langsmith_workspace_id": config.langsmith_workspace_id() or "",
         "sources": src_counts,
         "cowork_cloud": cowork_cloud.status(),
     }
@@ -66,17 +78,25 @@ def handle_setup_action(action, payload):
         return 200, {"ok": True, "status": setup_status()}
     if action == "key":
         raw = payload.get("key")
+        provider = payload.get("provider")
+        workspace_id = payload.get("workspace_id")
         if not isinstance(raw, str):
-            return 400, {"ok": False, "message": "Paste your OpenRouter key as text."}
+            return 400, {"ok": False, "message": "Paste your OpenRouter or LangSmith API key as text."}
+        if provider is not None and not isinstance(provider, str):
+            return 400, {"ok": False, "message": "provider must be 'openrouter', 'langsmith', or 'auto'."}
+        if workspace_id is not None and not isinstance(workspace_id, str):
+            return 400, {"ok": False, "message": "workspace_id must be text."}
         try:
-            config.save_openrouter_key(raw)
+            saved_provider, _ = config.save_api_key(raw, provider=provider, workspace_id=workspace_id)
         except ValueError as e:
-            return 400, {"ok": False, "message": "That doesn't look like an OpenRouter key: %s." % e}
+            return 400, {"ok": False, "message": "That doesn't look like a valid API key: %s." % e}
         except OSError as e:
             return 500, {"ok": False, "message": "Could not write key file: %s" % e}
+        label = "LangSmith" if saved_provider == "langsmith" else "OpenRouter"
         return 200, {
             "ok": True,
-            "message": "Saved your OpenRouter key privately (0600). Return to Cowork and continue.",
+            "provider": saved_provider,
+            "message": "Saved your %s key privately (0600). Return to your agent and continue." % label,
             "status": setup_status(),
         }
     if action == "sync-cloud":

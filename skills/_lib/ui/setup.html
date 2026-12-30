@@ -1,95 +1,262 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Self-improvement setup</title>
 <style>
 :root {
-  color-scheme: light dark;
-  --bg: #fbfbfa; --surface: #ffffff; --ink: #1c1c1e; --muted: #6b6b70; --faint: #9a9aa0;
-  --divider: #ececea; --soft: #f3f3f1; --accent: #2563eb; --accent-ink: #ffffff; --accent-soft: #edf2fe;
-  --green: #1a8a52; --amber: #c27c0e; --red: #c4382c; --radius: 12px;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #161618; --surface: #1e1e21; --ink: #f2f2f4; --muted: #a8a8ae; --faint: #7d7d84;
-    --divider: #2a2a2e; --soft: #252528; --accent: #6f9bff; --accent-ink: #0b1220; --accent-soft: #1f2840;
-    --green: #4cc38a; --amber: #e8a33d; --red: #f07167;
-  }
+  color-scheme: dark;
+  /* LangSmith Macaw dark semantic tokens */
+  --bg: #09090f;
+  --surface: #111521;
+  --surface-2: #1b2030;
+  --surface-3: #282e42;
+  --border-faint: #1b2030;
+  --border: #282e42;
+  --border-subtle: #393f55;
+  --ink: #f5f8fb;
+  --ink-secondary: #e2e8f0;
+  --muted: #8790ab;
+  --faint: #555d78;
+  --brand: #0078f1;
+  --brand-hover: #006ddd;
+  --brand-ink: #ffffff;
+  --brand-soft: #101a30;
+  --brand-border: #0d3d77;
+  --link: #008dff;
+  --link-hover: #5fbef8;
+  --green: #75e0a7;
+  --green-bg: #053321;
+  --green-border: #047647;
+  --amber: #fec84b;
+  --amber-bg: #4c2400;
+  --amber-border: #ac5305;
+  --red: #fda29b;
+  --focus: rgba(95, 190, 248, 0.45);
+  --radius: 10px;
 }
 * { box-sizing: border-box; }
 body {
-  margin: 0; background: var(--bg); color: var(--ink);
-  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
-.wrap { max-width: 640px; margin: 0 auto; padding: 56px 24px 72px; }
-h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.015em; margin: 0 0 8px; }
-h2 { font-size: 18px; font-weight: 600; margin: 0 0 8px; }
-.quiet { color: var(--muted); font-size: 14px; margin: 0 0 24px; }
+.wrap { max-width: 600px; margin: 0 auto; padding: 40px 24px 64px; }
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 24px;
+  margin-bottom: 28px;
+  border-bottom: 1px solid var(--border-faint);
+}
+.topbar-title h1 { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; margin: 0; color: var(--ink); }
+.topbar-sub { font-size: 12px; color: var(--muted); margin: 2px 0 0; }
+.lc-logo { display: inline-flex; align-items: center; color: var(--ink); opacity: 0.92; flex: none; }
+.lc-logo svg { height: 20px; width: auto; display: block; }
+
 .card {
-  background: var(--surface); border: 1px solid var(--divider); border-radius: var(--radius);
-  padding: 22px 24px; margin-bottom: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px 22px;
+  margin-bottom: 16px;
 }
-.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+h2 { font-size: 14px; font-weight: 600; margin: 0; color: var(--ink); letter-spacing: -0.005em; }
+.quiet { color: var(--muted); font-size: 13px; margin: 0 0 14px; line-height: 1.5; }
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  background: var(--surface-2);
+  color: var(--ink-secondary);
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+.tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 12px;
+}
+.tab {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 5px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 0.12s, background 0.12s;
+}
+.tab:hover { color: var(--ink); }
+.tab.active { background: var(--surface-2); color: var(--ink); }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.field-label { display: block; font-size: 12px; color: var(--muted); margin: 12px 0 6px; }
 input[type="password"], input[type="text"] {
-  flex: 1 1 260px; font: 15px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
-  padding: 10px 12px; border-radius: 10px; border: 1px solid var(--divider);
-  background: var(--bg); color: var(--ink);
+  flex: 1 1 240px;
+  width: 100%;
+  font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--ink);
+  transition: border-color 0.12s;
 }
-input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input::placeholder { color: var(--faint); }
+input:hover { border-color: var(--border-subtle); }
+input:focus { outline: none; border-color: var(--link-hover); box-shadow: 0 0 0 2px var(--focus); }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--link-hover); outline-offset: 2px; border-radius: 6px; }
 button { font: inherit; }
 .primary {
-  appearance: none; border: 0; background: var(--accent); color: var(--accent-ink); font-weight: 600;
-  padding: 10px 18px; border-radius: 10px; cursor: pointer;
+  appearance: none;
+  border: 1px solid var(--brand);
+  background: var(--brand);
+  color: var(--brand-ink);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 16px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.12s;
 }
-.primary:hover { filter: brightness(1.06); }
-.primary:disabled { opacity: 0.55; cursor: default; }
+.primary:hover { background: var(--brand-hover); border-color: var(--brand-hover); }
+.primary:disabled { opacity: 0.5; cursor: default; }
 .secondary {
-  appearance: none; border: 1px solid var(--divider); background: var(--soft); color: var(--ink);
-  font-weight: 500; padding: 9px 14px; border-radius: 10px; cursor: pointer;
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 7px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
 }
-.secondary:hover { filter: brightness(0.97); }
-.msg { font-size: 14px; margin: 12px 0 0; min-height: 1.4em; }
+.secondary:hover { background: var(--surface-3); border-color: var(--border-subtle); color: var(--ink); }
+.msg { font-size: 13px; margin: 10px 0 0; min-height: 1.3em; color: var(--muted); }
+.msg:empty { min-height: 0; margin: 0; }
 .ok { color: var(--green); }
 .err { color: var(--red); }
 .warn { color: var(--amber); }
 .pill {
-  display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px;
-  background: var(--soft); color: var(--muted); margin-left: 8px; vertical-align: middle;
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  white-space: nowrap;
 }
-.pill.good { background: color-mix(in srgb, var(--green) 15%, transparent); color: var(--green); }
-.pill.need { background: color-mix(in srgb, var(--amber) 16%, transparent); color: var(--amber); }
-ul.sources { list-style: none; padding: 0; margin: 10px 0 14px; font-size: 14px; }
-ul.sources li { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--divider); }
+.pill.good { background: var(--green-bg); border-color: var(--green-border); color: var(--green); }
+.pill.need { background: var(--amber-bg); border-color: var(--amber-border); color: var(--amber); }
+ul.sources { list-style: none; padding: 0; margin: 0 0 14px; font-size: 13px; }
+ul.sources li {
+  display: flex;
+  justify-content: space-between;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border-faint);
+  color: var(--ink-secondary);
+}
 ul.sources li:last-child { border-bottom: 0; }
-a { color: var(--accent); text-underline-offset: 3px; }
-.footer { display: flex; justify-content: space-between; align-items: center; margin-top: 24px; font-size: 14px; color: var(--muted); }
+ul.sources li span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; }
+a { color: var(--link); text-decoration: none; }
+a:hover { color: var(--link-hover); text-decoration: underline; text-underline-offset: 3px; }
+.footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 22px;
+  font-size: 12px;
+  color: var(--faint);
+}
+.hidden { display: none; }
+@media (max-width: 520px) {
+  .wrap { padding: 28px 16px 48px; }
+  .topbar { flex-wrap: wrap; }
+}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>Self-improvement setup</h1>
-  <p class="quiet">This page runs privately on your computer (127.0.0.1 only). Keys saved here stay in <code>~/.coding-agent-self-improvement/openrouter.key</code> with 0600 permissions and are never written to chat transcripts.</p>
+  <header class="topbar">
+    <div class="topbar-title">
+      <h1>Self-improvement setup</h1>
+      <p class="topbar-sub">Private local page · 127.0.0.1 · keys saved 0600</p>
+    </div>
+    <span class="lc-logo" aria-label="LangChain">
+      <svg width="217" height="40" viewBox="0 0 217 40" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="LangChain">
+        <path d="M115.657 16.429C114.989 14.8738 113.06 13.2055 109.871 13.2055C104.682 13.2055 100.974 16.8371 100.974 22.9146C100.974 28.9921 104.718 32.6982 109.907 32.6982C113.207 32.6982 114.912 31.0685 115.654 29.2541H115.69V31.5511C115.69 34.8132 114.021 36.3684 111.019 36.3684C108.497 36.3684 106.831 35.4777 106.387 33.4041H101.716C102.234 37.1846 105.722 40 111.096 40C116.175 40 120.697 37.4411 120.697 30.8838V13.7239H115.695V16.429H115.657ZM110.944 28.9563C107.496 28.9563 105.752 26.1023 105.752 22.9532C105.752 19.8042 107.532 16.9888 110.944 16.9888C114.357 16.9888 116.134 20.2123 116.134 22.9532C116.134 25.6942 114.724 28.9563 110.944 28.9563Z" fill="currentColor"/>
+        <path d="M78.7616 21.2878C78.7616 16.5807 76.5379 13.1339 70.529 13.1339C65.4857 13.1339 62.8592 16.4374 62.3019 19.5837H66.7879C67.2707 17.8051 68.6805 16.6938 70.5704 16.6938C72.7554 16.6938 74.0908 17.5817 74.0908 19.1011C74.0908 20.7308 72.9044 21.103 70.4214 21.4725C67.7508 21.8779 61.4494 22.3963 61.4494 27.6603C61.4494 30.8838 63.971 33.4042 68.1591 33.4042C71.7926 33.4042 73.3872 31.4767 74.1652 29.9601H74.2039V30.9224C74.2039 31.5512 74.2425 32.2571 74.3528 32.8858H79.1341C78.872 31.6614 78.7644 29.6981 78.7644 28.2173V21.2878H78.7616ZM74.1652 23.9956C74.1652 28.4435 71.9057 29.8856 69.4585 29.8856C67.3093 29.8856 66.1947 28.8847 66.1947 27.4397C66.1947 25.9948 67.3452 25.2172 69.9027 24.696C72.7196 24.1418 73.7211 23.2897 74.1652 22.3632V23.9956Z" fill="currentColor"/>
+        <path d="M92.1838 13.2083C89.2179 13.2083 87.5157 14.7993 86.4369 17.0246V13.7267H81.7661V32.8857H86.5473V24.2878C86.5473 19.6194 88.2909 17.3583 90.8484 17.3583C93.5936 17.3583 94.3329 19.545 94.3329 22.3245V32.8857H99.0783V21.1746C99.0783 16.4704 97.1498 13.2083 92.181 13.2083H92.1838Z" fill="currentColor"/>
+        <path d="M136.729 10.1695C140.324 10.1695 142.771 11.6144 144.181 14.7276H149.075C147.445 9.31744 143.364 5.94503 136.729 5.94503C128.684 5.94503 123.233 11.6558 123.233 19.6939C123.233 27.7319 128.646 33.3682 136.691 33.3655C143.254 33.3655 147.74 29.8469 149.075 24.5829H144.145C143.069 27.3983 140.771 29.141 136.729 29.141C131.611 29.141 128.201 25.1399 128.201 19.6939C128.201 14.2478 131.576 10.1723 136.729 10.1723V10.1695Z" fill="currentColor"/>
+        <path d="M210.103 13.2082C207.137 13.2082 205.435 14.7993 204.356 17.0246V13.7266H199.685V32.8856H204.466V24.2878C204.466 19.6194 206.21 17.3582 208.767 17.3582C211.51 17.3582 212.252 19.5449 212.252 22.3245V32.8856H216.997V21.1746C216.997 16.4703 215.069 13.2082 210.1 13.2082H210.103Z" fill="currentColor"/>
+        <path d="M196.46 8.07374H191.53V12.5216H196.46V8.07374Z" fill="currentColor"/>
+        <path d="M191.604 17.0439V32.8829H196.385V13.7239H194.923C193.088 13.7239 191.604 15.2102 191.604 17.0439Z" fill="currentColor"/>
+        <path d="M162.2 13.2027C159.234 13.2027 157.531 14.7966 156.453 16.9833V6.42484H151.782V32.8774H156.563V24.2796C156.563 19.6111 158.307 17.35 160.864 17.35C163.609 17.35 164.349 19.5367 164.349 22.3162V32.8774H169.094V21.1664C169.094 16.4621 167.166 13.2 162.197 13.2L162.2 13.2027Z" fill="currentColor"/>
+        <path d="M188.489 21.2878C188.489 16.5807 186.266 13.1339 180.257 13.1339C175.213 13.1339 172.587 16.4374 172.032 19.5837H176.518C177.001 17.8051 178.411 16.6938 180.301 16.6938C182.486 16.6938 183.821 17.5817 183.821 19.1011C183.821 20.7308 182.635 21.103 180.152 21.4725C177.481 21.8779 171.18 22.3963 171.18 27.6603C171.18 30.8838 173.702 33.4042 177.89 33.4042C181.523 33.4042 183.118 31.4767 183.896 29.9601H183.932V30.9224C183.932 31.5512 183.967 32.2571 184.081 32.8858H188.862C188.602 31.6614 188.492 29.6981 188.492 28.2173V21.2878H188.489ZM183.89 23.9956C183.89 28.4435 181.631 29.8856 179.183 29.8856C177.034 29.8856 175.92 28.8847 175.92 27.4397C175.92 25.9948 177.07 25.2172 179.628 24.696C182.445 24.1418 183.446 23.2897 183.89 22.3632V23.9956Z" fill="currentColor"/>
+        <path d="M47.5665 24.0976V6.42484H42.7632V27.4314H44.231C46.0739 27.4314 47.5665 25.9396 47.5665 24.0976Z" fill="currentColor"/>
+        <path d="M59.9541 28.6418H42.7632V32.8856H59.9541V28.6418Z" fill="currentColor"/>
+        <path d="M11.0812 23.4953C13.1587 21.4188 14.3266 18.5995 14.3266 15.6632C14.3266 12.7269 13.1577 9.90755 11.0812 7.83109L3.24531 0C1.16884 2.07646 0 4.89582 0 7.8321C0 10.7684 1.16884 13.5877 3.24531 15.6642L11.0802 23.4953H11.0812Z" fill="currentColor"/>
+        <path d="M27.4772 24.22C25.4008 22.1445 22.579 20.9763 19.6423 20.9763C16.7056 20.9763 13.8839 22.1445 11.8064 24.22L19.6423 32.0521C21.7188 34.1275 24.5405 35.2958 27.4783 35.2958C30.416 35.2958 33.2367 34.1275 35.3142 32.0521L27.4783 24.22H27.4772Z" fill="currentColor"/>
+        <path d="M3.26444 32.0339C5.34192 34.1094 8.16266 35.2777 11.1004 35.2777V24.2018H0.0181212C0.0191297 27.1381 1.18696 29.9575 3.26444 32.0339Z" fill="currentColor"/>
+        <path d="M30.5027 12.6403C28.4252 10.5648 25.6044 9.39556 22.6657 9.39657C19.728 9.39657 16.9073 10.5648 14.8298 12.6413L22.6657 20.4734L30.5027 12.6403Z" fill="currentColor"/>
+      </svg>
+    </span>
+  </header>
 
   <div class="card">
-    <h2>1. OpenRouter API key <span id="key-pill" class="pill">Checking…</span></h2>
-    <p class="quiet">Used by LangChain’s <code>raven-1</code> trajectory model to find where you had to steer your agent. Get a key at <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer">openrouter.ai/settings/keys</a>.</p>
+    <div class="card-head">
+      <h2>API key for <code>raven-1</code></h2>
+      <span id="key-pill" class="pill">Checking…</span>
+    </div>
+    <div class="tabs" role="tablist" aria-label="API key provider">
+      <button id="tab-openrouter" class="tab active" type="button" role="tab" aria-selected="true">OpenRouter</button>
+      <button id="tab-langsmith" class="tab" type="button" role="tab" aria-selected="false">LangSmith</button>
+    </div>
+    <p id="hint-openrouter" class="quiet">Use an OpenRouter key (<code>sk-or-...</code>) from <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer">openrouter.ai/settings/keys</a>.</p>
+    <p id="hint-langsmith" class="quiet hidden">Use a LangSmith key (<code>lsv2_...</code>) from <a href="https://smith.langchain.com/settings" target="_blank" rel="noopener noreferrer">smith.langchain.com/settings</a> with <code>raven-1</code> enabled in Settings &gt; AI Features.</p>
     <div class="row">
       <input id="key-input" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-...">
       <button id="save-key" class="primary" type="button">Save key</button>
+    </div>
+    <div id="ws-wrap" class="hidden">
+      <label class="field-label" for="ws-input">Workspace ID (optional — multi-workspace service keys only)</label>
+      <input id="ws-input" type="text" autocomplete="off" spellcheck="false" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
     </div>
     <div id="key-msg" class="msg"></div>
   </div>
 
   <div class="card">
-    <h2>2. Conversation sources</h2>
+    <div class="card-head">
+      <h2>Sources</h2>
+    </div>
     <ul id="sources-list" class="sources"></ul>
     <div class="row">
-      <button id="sync-cloud" class="secondary" type="button">Sync cloud Cowork sessions</button>
+      <button id="sync-cloud" class="secondary" type="button">Sync cloud Cowork</button>
       <label class="secondary" style="cursor:pointer;">
-        Import Claude export (.zip / .json)
+        Import export (.zip / .json)
         <input id="export-file" type="file" accept=".zip,.json,application/zip,application/json" style="display:none;">
       </label>
     </div>
@@ -97,8 +264,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
   </div>
 
   <div class="footer">
-    <span>Once saved, return to Cowork and tell Claude you’re ready.</span>
-    <a id="dashboard-link" href="#">Open learned skills</a>
+    <span>Never written to chat transcripts.</span>
+    <a id="dashboard-link" href="#">Learned skills →</a>
   </div>
 </div>
 <script id="setup-data" type="application/json">__SETUP_JSON__</script>
@@ -106,6 +273,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 const BOOT = JSON.parse(document.getElementById("setup-data").textContent);
 const TOKEN = BOOT.token;
 document.getElementById("dashboard-link").href = "/?t=" + encodeURIComponent(TOKEN);
+let activeProvider = (BOOT.status && BOOT.status.key_provider === "langsmith") ? "langsmith" : "openrouter";
 
 function setMsg(id, text, cls) {
   const el = document.getElementById(id);
@@ -113,29 +281,55 @@ function setMsg(id, text, cls) {
   el.className = "msg" + (cls ? " " + cls : "");
 }
 
+function setProvider(p) {
+  activeProvider = (p === "langsmith") ? "langsmith" : "openrouter";
+  const isLS = activeProvider === "langsmith";
+  document.getElementById("tab-openrouter").classList.toggle("active", !isLS);
+  document.getElementById("tab-openrouter").setAttribute("aria-selected", String(!isLS));
+  document.getElementById("tab-langsmith").classList.toggle("active", isLS);
+  document.getElementById("tab-langsmith").setAttribute("aria-selected", String(isLS));
+  document.getElementById("hint-openrouter").classList.toggle("hidden", isLS);
+  document.getElementById("hint-langsmith").classList.toggle("hidden", !isLS);
+  document.getElementById("ws-wrap").classList.toggle("hidden", !isLS);
+  document.getElementById("key-input").placeholder = isLS ? "lsv2_pt_... or lsv2_sk_..." : "sk-or-v1-...";
+}
+
+document.getElementById("tab-openrouter").addEventListener("click", () => setProvider("openrouter"));
+document.getElementById("tab-langsmith").addEventListener("click", () => setProvider("langsmith"));
+
+document.getElementById("key-input").addEventListener("input", (ev) => {
+  const v = (ev.target.value || "").trim();
+  if (v.startsWith("lsv2_")) setProvider("langsmith");
+  else if (v.startsWith("sk-or-")) setProvider("openrouter");
+});
+
 function renderStatus(st) {
   const pill = document.getElementById("key-pill");
   if (st.key_configured) {
-    pill.textContent = "Saved (" + st.key_source + ")";
+    const label = st.key_provider === "langsmith" ? "LangSmith" : "OpenRouter";
+    pill.textContent = label + " · " + st.key_source;
     pill.className = "pill good";
   } else {
-    pill.textContent = "Missing";
+    pill.textContent = "Required";
     pill.className = "pill need";
+  }
+  const wsInput = document.getElementById("ws-input");
+  if (st.langsmith_workspace_id && !wsInput.value) {
+    wsInput.value = st.langsmith_workspace_id;
   }
   const ul = document.getElementById("sources-list");
   ul.textContent = "";
   const names = {
-    "claude-code": "Claude Code (local)",
-    "codex": "Codex (local)",
+    "claude-code": "Claude Code",
+    "codex": "Codex",
     "cowork": "Cowork (local)",
-    "cowork-cloud": "Cowork (cloud + exports)"
+    "cowork-cloud": "Cowork (cloud)"
   };
   for (const [k, count] of Object.entries(st.sources || {})) {
     const li = document.createElement("li");
     const left = document.createElement("span");
     left.textContent = names[k] || k;
     const right = document.createElement("span");
-    right.style.color = "var(--muted)";
     right.textContent = count + (count === 1 ? " session" : " sessions");
     li.appendChild(left);
     li.appendChild(right);
@@ -161,17 +355,21 @@ document.getElementById("save-key").addEventListener("click", async () => {
   const input = document.getElementById("key-input");
   const key = input.value.trim();
   if (!key) {
-    setMsg("key-msg", "Paste your OpenRouter API key first.", "err");
+    setMsg("key-msg", "Paste an OpenRouter or LangSmith API key first.", "err");
     return;
+  }
+  const payload = { key, provider: activeProvider };
+  if (activeProvider === "langsmith") {
+    payload.workspace_id = document.getElementById("ws-input").value.trim();
   }
   const btn = document.getElementById("save-key");
   btn.disabled = true;
   setMsg("key-msg", "Saving…");
   try {
-    const { data } = await api("/api/setup/key", { key });
+    const { data } = await api("/api/setup/key", payload);
     if (data.ok) {
       input.value = "";
-      setMsg("key-msg", data.message || "Saved. Return to Cowork and continue.", "ok");
+      setMsg("key-msg", data.message || "Saved. Return to your agent and continue.", "ok");
       if (data.status) renderStatus(data.status);
     } else {
       setMsg("key-msg", data.message || "Could not save key.", "err");
@@ -184,7 +382,7 @@ document.getElementById("save-key").addEventListener("click", async () => {
 document.getElementById("sync-cloud").addEventListener("click", async () => {
   const btn = document.getElementById("sync-cloud");
   btn.disabled = true;
-  setMsg("sync-msg", "Syncing cloud Cowork sessions from Claude Desktop…");
+  setMsg("sync-msg", "Syncing cloud Cowork sessions…");
   try {
     const { data } = await api("/api/setup/sync-cloud", {});
     if (data.ok) {
@@ -219,6 +417,7 @@ document.getElementById("export-file").addEventListener("change", async (ev) => 
   ev.target.value = "";
 });
 
+setProvider(activeProvider);
 renderStatus(BOOT.status);
 </script>
 </body>

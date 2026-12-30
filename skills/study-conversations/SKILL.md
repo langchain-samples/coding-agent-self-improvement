@@ -21,13 +21,16 @@ How to run commands:
 
 ## Hard rules
 
-- **Never ask for the OpenRouter key in chat.** The chat is written to transcripts this tool uploads.
-  If `si_doctor` / `si doctor` says the OpenRouter key is missing:
-  - Call `si_open_setup` (or run `si setup`) to open the private `127.0.0.1` setup page in the user's
-    browser, where they can paste their key into a password box (saved to
-    `~/.coding-agent-self-improvement/openrouter.key` with `0600` permissions). Ask them to reply once
-    saved, then continue.
-  - Or they can set `export OPENROUTER_API_KEY=...` in their own terminal outside the agent.
+- **Never ask for an API key in chat.** The chat is written to transcripts this tool uploads.
+  Either an **OpenRouter** key (`sk-or-...`) or a **LangSmith** API key (`lsv2_...`, from a
+  LangSmith org with `raven-1` turned on in **Settings > AI Features**) works.
+  If `si_doctor` / `si doctor` says no valid key is configured:
+  - The private `127.0.0.1` setup page pops open automatically (or call `si_open_setup` / `si setup`
+    if needed) so the user can paste an OpenRouter or LangSmith key into a password box (saved with
+    `0600` permissions under `~/.coding-agent-self-improvement/`). Wait for them to save a key and
+    reply before scanning.
+  - Or they can set `export OPENROUTER_API_KEY=...` or `export LANGSMITH_API_KEY=...` in their own
+    terminal outside the agent.
 - **The running session is excluded automatically** when its source is scanned. Do not try to include it.
 - **Work from the tool/script output.** Do not read transcripts yourself or paste them back.
 - **Nothing is installed without the user's approval.** See the review step.
@@ -37,9 +40,11 @@ How to run commands:
 
 ## Steps
 
-1. **Check.** Call `si_doctor` (or `si doctor --host <you>`). Relay anything it warns about. If the
-   OpenRouter key is missing, call `si_open_setup` (or `si setup`) right away so the user can paste
-   their key in the browser and come back. Mention once if Claude Code's `cleanupPeriodDays` is 30.
+1. **Check.** Call `si_doctor` (or `si doctor --host <you>`). Relay anything it warns about. If no
+   valid OpenRouter or LangSmith API key is configured, the private local setup page opens
+   automatically (or call `si_open_setup` / `si setup`) so the user can paste their key in the
+   browser and come back. Wait for them to confirm it is saved before scanning. Mention once if
+   Claude Code's `cleanupPeriodDays` is 30.
 2. **Scan (including cloud Cowork).** Call `si_scan()` (or `si scan --host <you>`). On macOS and
    Windows with Claude Desktop signed in, this automatically syncs cloud Cowork sessions
    (`cowork-cloud`) alongside local `cowork`, `claude-code`, and `codex` transcripts, runs sources

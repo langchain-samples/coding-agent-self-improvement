@@ -317,27 +317,68 @@ class ServerTest(unittest.TestCase):
 
     # ---------------------------------------------------------------- setup page
     def test_setup_page_and_key_save(self):
-        self.assertEqual(self.request("GET", "/setup")[0], 403)
-        status, html = self.request("GET", "/setup?t=" + self.token)
-        self.assertEqual(status, 200)
-        self.assertIn("Self-improvement setup", html)
+        env_patch = {
+            "OPENROUTER_API_KEY": "",
+            "LANGSMITH_API_KEY": "",
+            "LANGSMITH_GATEWAY_API_KEY": "",
+            "LANGSMITH_WORKSPACE_ID": "",
+            "LANGSMITH_TENANT_ID": "",
+        }
+        with mock.patch.dict(os.environ, env_patch):
+            self.assertEqual(self.request("GET", "/setup")[0], 403)
+            status, html = self.request("GET", "/setup?t=" + self.token)
+            self.assertEqual(status, 200)
+            self.assertIn("Self-improvement setup", html)
 
-        status, res = self.request("POST", "/api/setup/key", {"key": "not-an-openrouter-key"},
-                                   headers={"X-Token": self.token})
-        self.assertEqual(status, 400)
-        self.assertFalse(res["ok"])
+            status, res = self.request("POST", "/api/setup/key", {"key": "not-an-openrouter-key"},
+                                       headers={"X-Token": self.token})
+            self.assertEqual(status, 400)
+            self.assertFalse(res["ok"])
 
-        secret = "sk-or-v1-test-key-secret-value-123456"
-        status, res = self.request("POST", "/api/setup/key", {"key": secret},
-                                   headers={"X-Token": self.token})
-        self.assertEqual(status, 200, res)
-        self.assertTrue(res["ok"])
-        self.assertNotIn(secret, json.dumps(res))  # never echo the key back
-        self.assertTrue(res["status"]["key_configured"])
-        key_file = self.ledger / "openrouter.key"
-        self.assertTrue(key_file.is_file())
-        self.assertEqual(oct(key_file.stat().st_mode & 0o777), "0o600")
-        self.assertEqual(key_file.read_text().strip(), secret)
+            secret = "sk-or-v1-test-key-secret-value-123456"
+            status, res = self.request("POST", "/api/setup/key", {"key": secret},
+                                       headers={"X-Token": self.token})
+            self.assertEqual(status, 200, res)
+            self.assertTrue(res["ok"])
+            self.assertNotIn(secret, json.dumps(res))  # never echo the key back
+            self.assertTrue(res["status"]["key_configured"])
+            key_file = self.ledger / "openrouter.key"
+            self.assertTrue(key_file.is_file())
+            self.assertEqual(oct(key_file.stat().st_mode & 0o777), "0o600")
+            self.assertEqual(key_file.read_text().strip(), secret)
+            self.assertEqual(res["status"]["key_provider"], "openrouter")
+
+            # Save a LangSmith API key (auto-detected from lsv2_ prefix) with optional workspace ID
+            ls_secret = "lsv2_pt_test_langsmith_key_987654321"
+            ws_id = "11111111-2222-3333-4444-555555555555"
+            status, res = self.request(
+                "POST",
+                "/api/setup/key",
+                {"key": ls_secret, "workspace_id": ws_id},
+                headers={"X-Token": self.token},
+            )
+            self.assertEqual(status, 200, res)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["provider"], "langsmith")
+            self.assertNotIn(ls_secret, json.dumps(res))  # never echo the key back
+            self.assertTrue(res["status"]["key_configured"])
+            self.assertEqual(res["status"]["key_provider"], "langsmith")
+            self.assertEqual(res["status"]["key_source"], "langsmith.key")
+            self.assertEqual(res["status"]["langsmith_workspace_id"], ws_id)
+            ls_file = self.ledger / "langsmith.key"
+            self.assertTrue(ls_file.is_file())
+            self.assertEqual(oct(ls_file.stat().st_mode & 0o777), "0o600")
+            self.assertEqual(ls_file.read_text().strip(), ls_secret)
+
+            # Reject invalid LangSmith key when provider="langsmith"
+            status, res = self.request(
+                "POST",
+                "/api/setup/key",
+                {"key": "sk-or-v1-wrong-provider", "provider": "langsmith"},
+                headers={"X-Token": self.token},
+            )
+            self.assertEqual(status, 400)
+            self.assertFalse(res["ok"])
 
     def test_setup_import_endpoint(self):
         import base64

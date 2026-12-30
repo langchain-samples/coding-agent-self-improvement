@@ -528,14 +528,14 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "host": {"type": "string", "description": "Current agent host (default: cowork)."},
-                "no_network": {"type": "boolean", "description": "Skip checking openrouter.ai reachability."},
+                "no_network": {"type": "boolean", "description": "Skip checking OpenRouter / LangSmith gateway reachability."},
             },
         },
         "handler": _tool_doctor,
     },
     {
         "name": "si_open_setup",
-        "description": "Start the private local setup page (127.0.0.1) and open it in the user's browser so they can paste an OpenRouter API key (saved 0600, never in chat), sync cloud Cowork sessions, or import a Claude data export ZIP.",
+        "description": "Start the private local setup page (127.0.0.1) and open it in the user's browser so they can paste an OpenRouter (sk-or-...) or LangSmith (lsv2_...) API key (saved 0600, never in chat), sync cloud Cowork sessions, or import a Claude data export ZIP.",
         "inputSchema": {
             "type": "object",
             "properties": {

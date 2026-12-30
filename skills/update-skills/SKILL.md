@@ -21,8 +21,10 @@ tool/script output, and never install a skill without approval.
 ## Steps
 
 1. **Check.** Call `si_doctor` and `si_status(view="status")` (or `si doctor --host <you>` and
-   `si status`). Relay any hand edits or conflicts that `sync` reports. If the OpenRouter key is
-   missing, call `si_open_setup`. If there has never been a study, run `study-conversations` instead.
+   `si status`). Relay any hand edits or conflicts that `sync` reports. If no valid OpenRouter or
+   LangSmith API key is configured, the private local setup page opens automatically (or call
+   `si_open_setup`) — wait for the user to save a key before scanning. If there has never been a
+   study, run `study-conversations` instead.
 2. **Scan new sessions.** Call `si_scan()` (or `si scan --host <you>`). Only new or changed sessions
    (including newly synced cloud Cowork sessions) upload, and every active weakness's question is
    also asked on sessions that do not have an answer yet (brand-new sessions combine detect + up to
