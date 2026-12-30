@@ -76,7 +76,7 @@ export OPENROUTER_API_KEY=...
 
 Never paste the key into an agent chat. The chat is recorded in the transcripts this plugin uploads.
 
-Then run `/study-conversations`. Your agent does a dry run first and tells you how many sessions it found and how much it would upload, and asks before sending anything.
+Then run `/study-conversations`. It scans your sessions, groups recurring steering moments into weaknesses, and drafts skills for you to approve (pass `--dry-run` / `dry_run=true` if you want to preview upload sizes first).
 
 ## Editing skills by hand
 
@@ -98,7 +98,7 @@ Everything the plugin learns lives in `~/.coding-agent-self-improvement/` (overr
 ## Privacy
 
 - Each run **uploads transcripts** (prompts, file contents, tool output) to OpenRouter and to LangChain's raven-1 service, both in the US
-- Your agent always shows a dry run and asks before an upload. It stays within the scope you approved
+- Pass `--dry-run` (or `dry_run=true`) anytime if you want to preview session counts and upload sizes before sending; nothing is installed as a skill without your approval
 - Common API keys, tokens, passwords in URLs, and email addresses are redacted before upload. This is a safety net, not a guarantee: passwords in prose, customer data, and proprietary code aren't caught
 - raven-1 is zero data retention per [LangChain's docs](https://docs.langchain.com/langsmith/online-evaluations-trajectory-model). OpenRouter's own data policies also apply
 - The UI and the ledger stay on your machine

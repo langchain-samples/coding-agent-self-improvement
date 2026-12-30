@@ -258,8 +258,6 @@ def _tool_scan(args):
     cmd = ["scan", "--host", str(args.get("host") or "cowork")]
     if dry_run:
         cmd.append("--dry-run")
-    elif yes:
-        cmd.append("--yes")
     if args.get("sources"):
         cmd += ["--sources", str(args["sources"])]
     if args.get("since"):
@@ -281,7 +279,7 @@ def _tool_scan(args):
     if args.get("sync_cloud") is False:
         cmd.append("--no-sync-cloud")
 
-    if not yes:
+    if dry_run:
         return _run_si(cmd, timeout=180)
 
     background = bool(args.get("background"))
@@ -332,8 +330,6 @@ def _tool_capture(args):
         cmd += ["--turns", str(int(args["turns"]))]
     if dry_run:
         cmd.append("--dry-run")
-    elif yes:
-        cmd.append("--yes")
     return _run_si(cmd, timeout=600)
 
 
@@ -565,20 +561,20 @@ TOOLS = [
         "description": (
             "Scan local and cloud transcripts with raven-1. Runs sources in parallel, combines detect+measure "
             "into 1 pass for new sessions when <=10 total questions, runs regular sessions before auto-chunking "
-            "oversized ones (>5 MB), and continues in the background if still running after wait_seconds (no 10m kill). "
-            "Always run with dry_run=true first, report session counts/sizes to the user, and rerun with yes=true only after consent."
+            "oversized payloads (>5 MB), and continues in the background if still running after wait_seconds (no 10m kill). "
+            "Pass dry_run=true only to preview sizes without uploading."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "dry_run": {"type": "boolean", "description": "Preview what would be uploaded without sending anything."},
-                "yes": {"type": "boolean", "description": "Run the real raven-1 analysis (requires user consent)."},
+                "dry_run": {"type": "boolean", "description": "Optional: preview what would be uploaded without sending anything."},
+                "yes": {"type": "boolean", "description": "Optional (backwards-compatible; scans run directly unless dry_run=true)."},
                 "sources": {"type": "string", "description": "Comma-separated sources: claude-code,codex,cowork,cowork-cloud. Omit for all available."},
                 "since": {"type": "string", "description": "Time filter such as '30d' or '7d'."},
                 "limit": {"type": "integer", "description": "Max sessions per source to upload."},
                 "concurrency": {"type": "integer", "description": "Concurrent raven-1 requests per job (default: 8)."},
                 "no_thinking": {"type": "boolean", "description": "Omit assistant thinking blocks to shrink large transcripts."},
-                "large_mb": {"type": "number", "description": "Auto-chunk sessions larger than this MB threshold (default: 5.0; 0 disables)."},
+                "large_mb": {"type": "number", "description": "Auto-chunk sessions with upload payload larger than this MB threshold (default: 5.0; 0 disables)."},
                 "large_turns": {"type": "integer", "description": "Turns per segment for auto-chunked oversized sessions (default: 10)."},
                 "detect_only": {"type": "boolean", "description": "Only run steering detection questions."},
                 "measure_only": {"type": "boolean", "description": "Only run weakness measurement questions."},
@@ -604,7 +600,7 @@ TOOLS = [
     },
     {
         "name": "si_capture",
-        "description": "Analyze a single session turn by turn with raven-1 to capture a specific correction. Run with dry_run=true first, then yes=true after consent.",
+        "description": "Analyze a single session turn by turn with raven-1 to capture a specific correction. Pass dry_run=true only to preview without uploading.",
         "inputSchema": {
             "type": "object",
             "properties": {
