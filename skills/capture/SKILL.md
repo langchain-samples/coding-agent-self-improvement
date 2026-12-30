@@ -9,8 +9,8 @@ disable-model-invocation: true
 Turn the steering in **this** session into a skill while the user is here to review it.
 
 Use the bundled `self-improvement` MCP tools (`si_capture`, `si_open_setup`, `si_weakness`,
-`si_draft_skill`, `si_manage_skill`) when available (such as in Cowork). Otherwise, `si` means
-`python3 <skill-dir>/../_lib/si.py` with `--host claude-code` or `--host codex`.
+`si_draft_skill`, `si_manage_skill`, `si_open_ui`) when available (such as in Cowork). Otherwise, `si`
+means `python3 <skill-dir>/../_lib/si.py` with `--host claude-code` or `--host codex`.
 
 ## Hard rules
 
@@ -31,14 +31,18 @@ Use the bundled `self-improvement` MCP tools (`si_capture`, `si_open_setup`, `si
    pass `session` / `--session <id-prefix>`. It judges every 3 user turns and prints this session's
    signals with quotes and line numbers, followed by the existing weaknesses. If the user ran
    `/capture` with a note ("capture how I had to fix the migration"), keep that note as the focus.
-2. **Group and draft.** Follow `<skill-dir>/../_lib/references/loop.md`, with these differences:
+2. **Group and draft.** Follow steps 1–4 of `<skill-dir>/../_lib/references/loop.md` straight
+   through without pausing mid-run, with these differences:
    - Prefer fitting the steering into an existing weakness, and updating that weakness's skill.
-   - A new weakness seen only in this session may get a skill now if the user confirms it is a
-     recurring problem. Otherwise add it as "observed" and say a later study will check whether it recurs.
+   - For a new weakness seen only in this session, draft and stage a skill right away when the
+     steering is a clear recurring procedure (or the user's `/capture` note asked for it); otherwise
+     add it as "observed" and say a later study will check whether it recurs.
    - Standing preferences ("we always…") become proposed `CLAUDE.md`/`AGENTS.md` lines, not skills.
-3. **Review inline.** Show the weakness, the quotes, and the diff (`si_draft_skill(action="diff", ...)`
-   / `si diff <slug>`). The user can approve, tell you a change, edit the draft file directly, or
-   reject it. Approve (`si_manage_skill(action="approve", ...)` / `si approve <slug>`) only on an explicit yes.
+3. **Open review UI and review.** Whenever a draft was staged, automatically call `si_open_ui()`
+   (or run `si ui --open`) so the user can review and edit it in the browser. Also show the
+   weakness, the quotes, and the diff (`si_draft_skill(action="diff", ...)` / `si diff <slug>`).
+   The user can approve, edit, or reject it in the UI or in chat. Approve
+   (`si_manage_skill(action="approve", ...)` / `si approve <slug>`) only on an explicit yes.
 4. **Close.** Name what was installed or staged and where it lives. In Cowork, immediately propose
    the approved skill to the user's Claude account (see `sync-learned-skills`); elsewhere tell the
    user they can say "sync my learned skills" in Cowork (or run `si add-to-claude <slug>`). Then

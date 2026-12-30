@@ -18,9 +18,9 @@ raven-1 only answers fixed questions and returns evidence. It writes no text. Gr
 
 | Command | What it does |
 |---|---|
-| `/study-conversations` | First pass over your local history: detect, group, draft skills, ask you to approve them |
-| `/update-skills` | The same loop, run periodically. Only uploads sessions that are new or changed, re-measures each installed skill, and drafts updates where a skill isn't working |
-| `/capture` | Run it right after you correct the agent. Studies the current session turn by turn, finds the moment you steered it, and drafts a new skill or an update to an existing one |
+| `/study-conversations` | First pass over your history: detect, group into weaknesses, stage skill drafts, and automatically open the local review UI for you to approve or edit them |
+| `/update-skills` | The same loop, run periodically. Only uploads sessions that are new or changed, re-measures each installed skill, stages updates, and opens the local review UI |
+| `/capture` | Run it right after you correct the agent. Studies the current session turn by turn, finds the moment you steered it, stages a new or updated skill draft, and opens the review UI |
 | `/show-me-what-you-learned` | Opens a local page with the top weaknesses, the evidence for each, the skill written for it, and whether it's working |
 | `review-learned-skills` | Not a command. Say "approve learned-run-tests-first", "reject that draft", "change the skill to also cover lint", or "use it in Cowork" and your agent handles it |
 | `sync-learned-skills` | Not a command. In Cowork, say "sync my learned skills" and it saves your approved skills to your Claude account |
@@ -76,7 +76,7 @@ export OPENROUTER_API_KEY=...
 
 Never paste the key into an agent chat. The chat is recorded in the transcripts this plugin uploads.
 
-Then run `/study-conversations`. It scans your sessions, groups recurring steering moments into weaknesses, and drafts skills for you to approve (pass `--dry-run` / `dry_run=true` if you want to preview upload sizes first).
+Then run `/study-conversations`. It scans your sessions, groups recurring steering moments into weaknesses, stages skill drafts, and automatically opens the local review UI in your browser so you can review, edit, and approve them (pass `--dry-run` / `dry_run=true` if you want to preview upload sizes first).
 
 ## Editing skills by hand
 

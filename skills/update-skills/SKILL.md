@@ -28,30 +28,34 @@ tool/script output, and never install a skill without approval.
    also asked on sessions that do not have an answer yet (brand-new sessions combine detect + up to
    4 weaknesses into a single pass). If `si_scan` returns a running `job_id`, poll
    `si_scan_status(job_id=..., wait_seconds=30)` until it completes.
-3. **New evidence.** Call `si_pack` (`si pack`), then follow `<skill-dir>/../_lib/references/loop.md`.
-   Assign to existing weaknesses first. Draft a skill for an "observed" weakness that has now reached
-   the session threshold.
+3. **New evidence.** Call `si_pack` (`si pack`), then follow steps 1–4 of
+   `<skill-dir>/../_lib/references/loop.md` straight through without pausing to ask before assigning
+   signals, adding weaknesses, or staging drafts. Assign to existing weaknesses first, and draft a
+   skill for any "observed" weakness that has now reached the session threshold.
 4. **Measure.** Call `si_status(view="measure")` (`si measure`). For each weakness with an installed
    skill, report the before → after rate with session counts, and whether the skill loaded in the
    sessions after:
    - **measuring**: too few sessions since install. Say how many more are needed. Change nothing.
    - **working**: say so. No change.
-   - **not working, skill loaded**: the instructions are not strong enough. Draft an update. Read
-     the new quotes (`si_pack(weakness="W-00N", include_all=True)` / `si pack --weakness W-00N --all`)
+   - **not working, skill loaded**: the instructions are not strong enough. Draft and stage an update.
+     Read the new quotes (`si_pack(weakness="W-00N", include_all=True)` / `si pack --weakness W-00N --all`)
      and make the instructions more specific or earlier.
-   - **not working, skill rarely loaded**: the description does not trigger. Draft an update to the
-     description only.
+   - **not working, skill rarely loaded**: the description does not trigger. Draft and stage an update
+     to the description only.
    - **no new evidence for a long time, and the rate is near zero**: offer to remove the skill
      (`si_manage_skill(action="retire", slug=...)` / `si retire <slug>`) or keep it. Ask; never
      remove a skill on your own.
    - **locked skills**: report the numbers only. The user locked them, so draft nothing.
-5. **Review** each draft with the user as in `loop.md` step 5. Show the diff, and start updates from
-   the installed text so the user's own edits stay.
+5. **Open review UI and review.** Follow `loop.md` step 5: automatically call `si_open_ui()` (or
+   run `si ui --open`) so the user can inspect, edit, approve, or reject all staged drafts in their
+   browser (or in chat). Show each draft's diff, and start updates from the installed text so the
+   user's own edits stay.
 6. **Wrap up** in a few lines: new sessions studied, new or updated weaknesses, the verdict for each
-   skill, and drafts that are approved or still waiting. From `si_status(view="skills")` (`si skills`),
-   name approved skills not in the user's Claude account or whose account copy is older; in Cowork
-   offer to sync them right away (or tell the user to say "sync my learned skills" / `si add-to-claude`).
-   Offer `/show-me-what-you-learned`.
+   skill, the local review UI URL you opened, and drafts that are approved or still waiting. From
+   `si_status(view="skills")` (`si skills`), name approved skills not in the user's Claude account or
+   whose account copy is older; in Cowork offer to sync them right away (or tell the user to say
+   "sync my learned skills" / `si add-to-claude`). Mention `/show-me-what-you-learned` to reopen the
+   UI later.
 
 Measurement is a signal, not an experiment: the work in later sessions may differ. Say so when a
 change is small or the counts are low.

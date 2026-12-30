@@ -49,14 +49,19 @@ How to run commands:
    `si_scan_status(job_id=..., wait_seconds=30)` until completed. If no cloud Cowork sessions were
    found (for example on Linux or if Windows App-Bound Encryption is enabled), mention they can
    import a Claude `Export data` ZIP on the setup page (`si_open_setup`).
-3. **Group, question, draft, review.** Follow `<skill-dir>/../_lib/references/loop.md`.
-4. **Wrap up.** Give a short summary: sessions studied, weaknesses found, drafts approved or pending,
-   and any instructions-file lines you proposed. If running in Cowork, propose any newly approved skills
-   directly to the user's Claude account (see `sync-learned-skills`); otherwise name approved skills
-   not yet in their Claude account (`si_status(view="skills")` / `si skills`) and mention saying
-   "sync my learned skills" in Cowork.
-   Offer `/show-me-what-you-learned` (`$show-me-what-you-learned` in Codex).
-   Mention that `/update-skills` repeats this on new sessions and measures the installed skills.
+3. **Group, question, draft, and open review UI.** Follow `<skill-dir>/../_lib/references/loop.md`
+   straight through without pausing to ask before assigning signals, adding weaknesses, or staging
+   drafts. Once all qualifying skills are drafted and staged, automatically call `si_open_ui()` (or
+   run `si ui --open`) to open the local review UI in the user's browser so the drafted skills are
+   ready for human review.
+4. **Wrap up.** Give a short summary: sessions studied, weaknesses found, staged drafts waiting for
+   review (plus the local review UI URL you just opened), and any instructions-file lines you
+   proposed. If the user approves drafts in chat, install them and—when running in Cowork—propose
+   newly approved skills directly to the user's Claude account (see `sync-learned-skills`);
+   otherwise name approved skills not yet in their Claude account (`si_status(view="skills")` /
+   `si skills`) and mention saying "sync my learned skills" in Cowork.
+   Mention `/show-me-what-you-learned` (`$show-me-what-you-learned` in Codex) to reopen the UI later,
+   and `/update-skills` to repeat this on new sessions and measure installed skills.
 
 ## Notes
 
