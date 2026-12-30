@@ -4,7 +4,7 @@ Shared by `study-conversations`, `update-skills` and `capture`.
 
 How to call the plugin tools:
 - **When the `self-improvement` MCP tools are available** (for example in Claude Cowork): call
-  `si_pack`, `si_weakness`, `si_draft_skill`, `si_manage_skill`, and `si_status`.
+  `si_pack`, `si_weakness`, `si_draft_skill`, `si_manage_skill`, `si_status`, and `si_open_ui`.
 - **Otherwise** (Claude Code / Codex terminal): `si` means `python3 <skill-dir>/../_lib/si.py`,
   where `<skill-dir>` is the folder containing the SKILL.md you were loaded from. Always use the full path.
 
@@ -48,8 +48,9 @@ fact about a single task, or the user changing their mind.
   The `question` is how this weakness gets measured before and after a skill ships. Read
   `<skill-dir>/../_lib/references/questions.md` before writing one.
 
-Show the user the weaknesses you propose (title, one line, how many sessions, one short quote each)
-before adding them, unless they already told you to go ahead.
+Do not pause to ask for confirmation before assigning signals, dismissing noise, adding weaknesses,
+or drafting skills. Run steps 2–4 straight through so all qualifying drafts are staged and waiting
+for human review.
 
 ## 3. Decide what each weakness needs
 
@@ -78,16 +79,21 @@ before adding them, unless they already told you to go ahead.
    - Validation checks claude.ai/Cowork rules (frontmatter `name`, single-line quoted `description` if it
      contains `: `, no `<` or `>`, no reserved words). Fix anything it reports.
 
-## 5. Review with the user
+## 5. Open the review UI and review with the user
 
 Nothing is installed without the user's explicit approval.
 
+As soon as all qualifying drafts are staged, **automatically open the local review UI** by calling
+`si_open_ui()` (or running `si ui --open`), and include its URL in your summary. The user can
+inspect, edit, approve, or reject every drafted skill directly in the browser UI, or reply in chat.
+
 For each staged draft, show: the weakness, two or three evidence quotes with their locations, and
-`si_draft_skill(action="diff", slug="<slug>")` (or `si diff <slug>`). Then tell the user they can:
+`si_draft_skill(action="diff", slug="<slug>")` (or `si diff <slug>`). Then tell the user they can
+review it in the browser UI that just opened, or in chat:
 
 - **approve** it as is, or
-- **edit** it: by telling you the change, or by editing the file directly (give the path from
-  `si draft`) and then approving, or
+- **edit** it: in the UI, by telling you the change, or by editing the file directly (give the path
+  from `si draft`) and then approving, or
 - **reject** it (ask for a reason; it helps the next draft).
 
 Run `si_manage_skill(action="approve", slug="<slug>")` (or `si approve <slug>`) only after the user

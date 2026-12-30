@@ -2,8 +2,8 @@
 """coding-agent-self-improvement CLI. Python 3.8+, standard library only.
 
     si.py doctor | status | setup [--open] | sync-cloud [--limit N] | import-export FILE
-    si.py scan --host H (--dry-run | --yes) [--sources a,b] [--since 30d] [--limit N] [--detect-only | --measure-only] [--no-sync-cloud]
-    si.py capture --host H (--dry-run | --yes) [--session current|ID] [--source S] [--turns 3]
+    si.py scan --host H [--dry-run] [--sources a,b] [--since 30d] [--limit N] [--detect-only | --measure-only] [--no-sync-cloud]
+    si.py capture --host H [--dry-run] [--session current|ID] [--source S] [--turns 3]
     si.py pack [--session ID] [--weakness W-001] [--all] [--max 60]
     si.py weakness list | add --file F | update W-001 --file F | retire W-001
     si.py assign W-001 SIG... | dismiss SIG...
@@ -27,9 +27,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from selfimprove import config, cowork_cloud, ledger, measure, raven, skillstore, sources  # noqa: E402
-
-NEEDS_CONSENT = ("A real run uploads transcripts. Run with --dry-run first, show the user what would be "
-                 "uploaded, and rerun with --yes once they agree.")
 
 
 UPLOAD_STEPS = ("In the Claude desktop app: Customize > Skills > Add > Upload skill, then choose that file. "
@@ -264,8 +261,6 @@ def _maybe_sync_cloud(requested_sources, no_sync_cloud=False):
 def cmd_scan(a):
     import concurrent.futures
 
-    if not a.dry_run and not a.yes:
-        sys.exit(NEEDS_CONSENT)
     _require_valid_key_or_open_setup(dry_run=a.dry_run)
     host = _host(a)
     req_srcs = [s.strip() for s in a.sources.split(",") if s.strip()] if a.sources else None
@@ -299,7 +294,7 @@ def cmd_scan(a):
     failures = 0
     run_kw = dict(
         dry_run=a.dry_run,
-        yes=a.yes,
+        yes=not a.dry_run,
         concurrency=getattr(a, "concurrency", None),
         no_thinking=getattr(a, "no_thinking", False),
         large_mb=getattr(a, "large_mb", None),
@@ -353,8 +348,6 @@ def _find_session(src, prefix):
 
 
 def cmd_capture(a):
-    if not a.dry_run and not a.yes:
-        sys.exit(NEEDS_CONSENT)
     _require_valid_key_or_open_setup(dry_run=a.dry_run)
     host = _host(a)
     src = a.source or host
@@ -365,7 +358,7 @@ def cmd_capture(a):
         sys.exit("No %s transcript found for session %r." % (src, a.session))
     print("Session: %s (%s)" % (f.stem, f))
     rc = raven.run(src, raven.steering_arg(), raven.capture_out(src), files=[f], turns=a.turns,
-                   dry_run=a.dry_run, yes=a.yes)
+                   dry_run=a.dry_run, yes=not a.dry_run)
     if a.dry_run:
         print("\nDry run: nothing was uploaded.")
         return
